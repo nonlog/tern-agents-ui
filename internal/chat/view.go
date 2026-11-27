@@ -81,8 +81,8 @@ func (a *app) mainRegion() tern.Nodes {
 		if e == nil {
 			continue
 		}
-		if e.node == nil || e.built != e.ver || e.expanded != a.expandAll {
-			e.node, e.built, e.expanded = a.entryNode(id, e), e.ver, a.expandAll
+		if e.node == nil || e.built != e.ver || e.expanded != a.expandAll || e.showThinking != a.showThinking {
+			e.node, e.built, e.expanded, e.showThinking = a.entryNode(id, e), e.ver, a.expandAll, a.showThinking
 		}
 		if e.local == nil && e.item.Kind == agent.ItemUserMessage && a.queued[id] {
 			continue // shown in the queue strip until it runs
@@ -242,7 +242,7 @@ func (a *app) workingNode() tern.Element {
 		ui.Text{Common: ui.Common{Key: "sep", Role: "omp.working.sep"}, Text: "·"},
 		ui.Shimmer{Common: ui.Common{Key: "label", Role: "omp.working.label"}, Text: label},
 		ui.Row{Common: ui.Common{Key: "fill", Grow: 1}},
-		button("toggle-thinking", func() string { if a.expandAll { return "Hide thinking" }; return "Show thinking" }(), "subtle", func() { a.locked(func() { a.expandAll = !a.expandAll }) }),
+		button("toggle-thinking", func() string { if a.showThinking { return "Hide thinking" }; return "Show thinking" }(), "subtle", func() { a.locked(func() { a.showThinking = !a.showThinking }) }),
 	}
 	if a.status == "compacting" {
 		children = append(children, ui.Progress{Common: ui.Common{Key: "progress"}})
@@ -355,7 +355,7 @@ func (a *app) entryNode(id string, e *entry) tern.Element {
 			head = ui.Spans(ui.Span{T: "Thought for " + fmtDuration(span.end.Sub(span.start).Round(time.Second)), S: "muted"})
 		}
 		return ui.Section{Common: ui.Common{Key: key, Role: role},
-			Head: head, Collapsible: true, Collapsed: it.Status != agent.ItemRunning && !a.expandAll,
+			Head: head, Collapsible: true, Collapsed: !a.showThinking && !a.expandAll,
 			Children: ui.Nodes(ui.Md{Text: it.Text})}
 	case agent.ItemToolCall:
 		if it.Tool == nil {
@@ -540,7 +540,7 @@ func (a *app) toolNode(key string, it agent.Item, depth int) tern.Element {
 			body = append(body, n)
 		}
 	}
-	collapsed := status != ui.Errored && !a.expandAll
+	collapsed := !a.expandAll
 	var preview ui.Preview
 	frame := ui.FrameCard
 	if look.Inline && status != ui.Errored {
@@ -1054,7 +1054,7 @@ func (a *app) shellNode(key string, it agent.Item, look toolLook, status ui.RunS
 	if c.Name == "Bash" {
 		title = "Bash"
 	}
-	collapsed := status != ui.Errored && !a.expandAll
+	collapsed := !a.expandAll
 	t := ui.Tool{
 		CommonWithoutTitle: ui.CommonWithoutTitle{Key: key, Role: "omp.tool.bash"},
 		Name:               "bash",

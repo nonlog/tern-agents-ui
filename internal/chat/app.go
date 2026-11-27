@@ -94,7 +94,8 @@ type app struct {
 	composer  composer
 	complete  completion
 	menu      *menu
-	expandAll bool // Ctrl+O: every tool call and thought unfolded
+	expandAll    bool
+	showThinking bool // Ctrl+O: every tool call and thought unfolded
 	showPlan  bool // Ctrl+T: the full todo list instead of the pill
 
 	ctxUsage    *contextUsage // the latest context breakdown
@@ -166,7 +167,8 @@ type entry struct {
 	ver      int
 	node     tern.Element
 	built    int
-	expanded bool
+	expanded     bool
+	showThinking bool
 }
 
 // localCard is the output of a slash command, shown in the transcript but

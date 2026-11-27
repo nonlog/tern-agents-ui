@@ -176,3 +176,19 @@ func TestMuseIconAndHookCoalescingAndStandIn(t *testing.T) {
 		t.Fatalf("unexpected droid backend metadata")
 	}
 }
+
+func TestThinkingToggleIsolatedAndErroredShellCollapsed(t *testing.T) {
+	a := newApp(t.Context(), Pi(), agent.Config{Cwd: "."}, nil)
+	code := 1
+	shellItem := agent.Item{ID: "sh-err", Kind: agent.ItemToolCall, Status: agent.ItemFailed, Tool: &agent.ToolCall{Name: "Bash", Kind: agent.ToolShell, Command: "false", Output: "boom", IsError: true, ExitCode: &code}}
+	thinkItem := agent.Item{ID: "th-1", Kind: agent.ItemReasoning, Status: agent.ItemDone, Text: "step 1: check config"}
+	sh := a.toolNode("k1", shellItem, 0).(ui.Tool)
+	if sh.Collapsed == nil || !*sh.Collapsed { t.Fatalf("errored shell should start collapsed") }
+	th := a.entryNode("th-1", &entry{item: thinkItem}).(ui.Section)
+	if !th.Collapsed { t.Fatalf("thinking should start collapsed when showThinking=false") }
+	a.showThinking = true
+	th2 := a.entryNode("th-1", &entry{item: thinkItem}).(ui.Section)
+	if th2.Collapsed { t.Fatalf("thinking should expand when showThinking=true") }
+	sh2 := a.toolNode("k1", shellItem, 0).(ui.Tool)
+	if sh2.Collapsed == nil || !*sh2.Collapsed { t.Fatalf("errored shell must stay collapsed when only showThinking=true") }
+}
