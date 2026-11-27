@@ -540,15 +540,8 @@ func (a *app) toolNode(key string, it agent.Item, depth int) tern.Element {
 			body = append(body, n)
 		}
 	}
-	isFileEdit := look.Diff != "" || c.Kind == agent.ToolEdit
-	collapsed := status != ui.Running && status != ui.Errored && !a.expandAll
-	if isFileEdit {
-		collapsed = status != ui.Errored && !a.expandAll
-	}
+	collapsed := status != ui.Errored && !a.expandAll
 	var preview ui.Preview
-	if !isFileEdit {
-		preview = ui.PreviewTail(4)
-	}
 	frame := ui.FrameCard
 	if look.Inline && status != ui.Errored {
 		frame = ui.FrameInline
@@ -1061,7 +1054,7 @@ func (a *app) shellNode(key string, it agent.Item, look toolLook, status ui.RunS
 	if c.Name == "Bash" {
 		title = "Bash"
 	}
-	collapsed := status != ui.Running && status != ui.Errored && !a.expandAll
+	collapsed := status != ui.Errored && !a.expandAll
 	t := ui.Tool{
 		CommonWithoutTitle: ui.CommonWithoutTitle{Key: key, Role: "omp.tool.bash"},
 		Name:               "bash",
@@ -1071,7 +1064,7 @@ func (a *app) shellNode(key string, it agent.Item, look toolLook, status ui.RunS
 		Frame:              ui.FrameInline,
 		Collapsible:        true,
 		Collapsed:          &collapsed,
-		Preview:            ui.PreviewTail(4),
+		Preview:            ui.Preview{},
 	}
 	// The purpose heads the card when the model gave one; otherwise the
 	// command does, and the script below only repeats a long one.
@@ -1413,7 +1406,7 @@ func (a *app) todoNode(key string, it agent.Item) tern.Element {
 			done++
 		}
 	}
-	collapsed := !a.expandAll && it.Status != agent.ItemRunning
+	collapsed := !a.expandAll
 	return ui.Tool{CommonWithoutTitle: ui.CommonWithoutTitle{Key: key, Role: "omp.tool.todo"},
 		Name: "todo", Title: ui.T("Todo"), Target: ui.T(fmt.Sprintf("%d/%d", done, len(steps))), TargetKind: ui.TargetText,
 		Status: runState(it.Status, it.Tool.IsError), Frame: ui.FrameInline, Collapsible: true, Collapsed: &collapsed,
