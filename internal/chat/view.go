@@ -283,7 +283,7 @@ func (a *app) streamingLocked() bool {
 
 func (a *app) welcome() tern.Element {
 	tips := []struct{ key, text string }{
-		{"/", "commands"}, {"@", "files and images"}, {"⇧Tab", "permission mode"}, {"Esc Esc", "rewind"},
+		{"/", "commands"}, {"@", "files and images"}, {"⇧Tab", "reasoning effort"}, {"Esc Esc", "rewind"},
 	}
 	var tipSpans []ui.Span
 	for i, t := range tips {
