@@ -302,9 +302,7 @@ func (a *app) welcome() tern.Element {
 	return ui.Card{Common: ui.Common{Key: "welcome", Role: "agent.welcome"}, Children: ui.Nodes(
 		ui.Row{Common: ui.Common{Key: "lockup", Role: "agent.welcome.lockup"}, Align: ui.AlignCenter, Gap: ui.GapSM, Children: ui.Nodes(
 			ui.Icon{Common: ui.Common{Key: "logo-" + strings.ToLower(a.backend.Name()), Role: "agent.welcome.logo-" + strings.ToLower(a.backend.Name()), Tone: ui.ToneAccent}, Name: ui.IconName(welcomeLogoIcon(a.backend.Name()))},
-			ui.Text{Common: ui.Common{Role: "agent.welcome.wordmark"}, Spans: []ui.Span{{T: a.backend.Product(), S: "strong"}}},
 		)},
-		ui.Text{Common: ui.Common{Key: "where", Role: "agent.where"}, Spans: []ui.Span{{T: shortModel(a.model), S: "accent"}, {T: "  ·  " + tildePath(a.cwd), S: "muted"}}},
 		ui.Row{Common: ui.Common{Key: "starters", Role: "agent.starters"}, Gap: ui.GapSM, Wrap: true, Children: starters},
 		ui.Text{Common: ui.Common{Key: "tips", Role: "omp.welcome.tip"}, Spans: tipSpans},
 	)}
