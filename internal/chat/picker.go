@@ -244,6 +244,9 @@ func (a *app) pickerNode() tern.Element {
 			OnActivate: func(e *tern.Activate) { a.locked(func() { a.pickLocked(idOf(e.Item)) }) },
 			OnAction: map[string]func(*tern.Action){
 				"close": func(*tern.Action) { a.locked(func() { a.menu = nil }) },
+				"done": func(*tern.Action) { a.locked(func() { a.menu = nil }) },
+				"dismiss": func(*tern.Action) { a.locked(func() { a.menu = nil }) },
+				"cancel": func(*tern.Action) { a.locked(func() { a.menu = nil }) },
 				"clear": func(*tern.Action) {
 					a.locked(func() {
 						if a.menu != nil {

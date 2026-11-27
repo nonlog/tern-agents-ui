@@ -192,3 +192,11 @@ func TestThinkingToggleIsolatedAndErroredShellCollapsed(t *testing.T) {
 	sh2 := a.toolNode("k1", shellItem, 0).(ui.Tool)
 	if sh2.Collapsed == nil || !*sh2.Collapsed { t.Fatalf("errored shell must stay collapsed when only showThinking=true") }
 }
+
+func TestPickerDoneActionClosesMenu(t *testing.T) {
+	a := newApp(t.Context(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.openPickerLocked(&menu{title: "Model", items: []choice{{Label: "Muse Ember"}}})
+	pk := a.pickerNode().(ui.Picker)
+	if fn := pk.OnAction["done"]; fn == nil { t.Fatalf("missing done action on picker") } else { fn(&tern.Action{}) }
+	if a.menu != nil { t.Fatalf("expected done action to close picker") }
+}
