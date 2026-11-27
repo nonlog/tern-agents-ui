@@ -129,7 +129,18 @@ func (b claudeBackend) Provider() agent.Provider { return b.provider }
 
 // DefaultModel keeps a new chat cheap: Haiku with its standard context
 // window. -model or /model picks another.
-func (claudeBackend) DefaultModel() string { return "claude-haiku-5-5" }
+func (claudeBackend) DefaultModel() string { return claudeDefaultModel() }
+
+func claudeDefaultModel() string {
+	home, err := os.UserHomeDir()
+	if err == nil && home != "" {
+		if data, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json")); err == nil {
+			var cfg struct { Model string `json:"model"` }
+			if json.Unmarshal(data, &cfg) == nil && cfg.Model != "" { return cfg.Model }
+		}
+	}
+	return "claude-haiku-5-5"
+}
 
 // Defaults reads defaultMode and effortLevel from Claude Code's user,
 // project and local settings, later files winning. Managed settings and
@@ -172,7 +183,8 @@ func (claudeBackend) Prepare(cfg *agent.Config) {
 		TailShellOutput:         true, // Bash output streams while it runs
 		AgentProgressSummaries:  true, // subagents report what they are doing
 		TrackSubagentEffort:     true, // Claude Code tells only hooks the effort a subagent runs at
-		IncludeHookEvents:       true, // hooks' progress and what they print
+		IncludeHookEvents:       true,
+		Thinking:                &claude.Thinking{Type: "adaptive", Display: "summarized"}, // hooks' progress and what they print
 	}
 }
 

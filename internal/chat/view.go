@@ -28,6 +28,7 @@ func (a *app) mainRegion() tern.Nodes {
 	var nodes tern.Nodes
 	var turn []tern.Element
 	var reads []string       // consecutive finished reads, drawn as one row
+	var shells []string      // consecutive finished shell commands, drawn as one collapsible row
 	var mark ui.Mark         // while rewinding: pick from the chosen message, drop after it
 	var later []tern.Element // command cards run during a turn, drawn after it
 	turnKey, userID := "", ""
@@ -41,8 +42,19 @@ func (a *app) mainRegion() tern.Nodes {
 		}
 		reads = nil
 	}
+	flushShells := func() {
+		switch len(shells) {
+		case 0:
+		case 1:
+			turn = append(turn, a.entries[shells[0]].node)
+		default:
+			turn = append(turn, a.shellGroupNode(shells))
+		}
+		shells = nil
+	}
 	flush := func() {
 		flushReads()
+		flushShells()
 		if userID != "" {
 			if f, ok := a.turnFails[a.turnOf(userID)]; ok {
 				turn = append(turn, a.failureNode(f, userID))
@@ -107,10 +119,17 @@ func (a *app) mainRegion() tern.Nodes {
 			turnKey = "turn" + entryKey(id)
 		}
 		if isGroupableRead(e.item) {
+			flushShells()
 			reads = append(reads, id)
 			continue
 		}
+		if isGroupableShell(e.item) {
+			flushReads()
+			shells = append(shells, id)
+			continue
+		}
 		flushReads()
+		flushShells()
 		turn = append(turn, e.node)
 	}
 	flush()
@@ -202,7 +221,7 @@ func (a *app) workingNode() tern.Element {
 	} else if a.streamingLocked() {
 		label = "Writing…"
 	}
-	var lead tern.Element = ui.Spinner{Common: ui.Common{Key: "spinner", Tone: ui.ToneAccent}, Style: ui.SpinnerStarburst}
+	var lead tern.Element = ui.Spinner{Common: ui.Common{Key: "spinner", Tone: ui.ToneAccent}, Style: ui.SpinnerOrbit}
 	if r := a.retry; r != nil {
 		label = fmt.Sprintf("Retrying %d/%d", r.Attempt, r.MaxAttempts)
 		if r.Message != "" {
@@ -223,6 +242,7 @@ func (a *app) workingNode() tern.Element {
 		ui.Text{Common: ui.Common{Key: "sep", Role: "omp.working.sep"}, Text: "·"},
 		ui.Shimmer{Common: ui.Common{Key: "label", Role: "omp.working.label"}, Text: label},
 		ui.Row{Common: ui.Common{Key: "fill", Grow: 1}},
+		button("toggle-thinking", func() string { if a.expandAll { return "Hide thinking" }; return "Show thinking" }(), "subtle", func() { a.locked(func() { a.expandAll = !a.expandAll }) }),
 	}
 	if a.status == "compacting" {
 		children = append(children, ui.Progress{Common: ui.Common{Key: "progress"}})
@@ -279,11 +299,10 @@ func (a *app) welcome() tern.Element {
 			a.locked(func() { a.composer.set(prompt); a.submitLocked(agent.DeliverQueue) })
 		}))
 	}
-	return ui.Card{Common: ui.Common{Key: "welcome", Role: "omp.welcome"}, Children: ui.Nodes(
-		ui.Row{Common: ui.Common{Key: "lockup", Role: "omp.welcome.lockup"}, Align: ui.AlignCenter, Gap: ui.GapSM, Children: ui.Nodes(
-			ui.Icon{Common: ui.Common{Role: "omp.welcome.logo", Tone: ui.ToneAccent}, Name: ui.IconName("app-" + strings.ToLower(a.backend.Name()))},
-			ui.Text{Common: ui.Common{Role: "omp.welcome.wordmark"}, Spans: []ui.Span{{T: a.backend.Product(), S: "strong"}}},
-			ui.Text{Common: ui.Common{Role: "omp.welcome.version"}, Spans: []ui.Span{{T: firstNonEmpty(a.info.Version, "tern"), S: "muted"}}},
+	return ui.Card{Common: ui.Common{Key: "welcome", Role: "agent.welcome"}, Children: ui.Nodes(
+		ui.Row{Common: ui.Common{Key: "lockup", Role: "agent.welcome.lockup"}, Align: ui.AlignCenter, Gap: ui.GapSM, Children: ui.Nodes(
+			ui.Icon{Common: ui.Common{Key: "logo-" + strings.ToLower(a.backend.Name()), Role: "agent.welcome.logo-" + strings.ToLower(a.backend.Name()), Tone: ui.ToneAccent}, Name: ui.IconName(welcomeLogoIcon(a.backend.Name()))},
+			ui.Text{Common: ui.Common{Role: "agent.welcome.wordmark"}, Spans: []ui.Span{{T: a.backend.Product(), S: "strong"}}},
 		)},
 		ui.Text{Common: ui.Common{Key: "where", Role: "agent.where"}, Spans: []ui.Span{{T: shortModel(a.model), S: "accent"}, {T: "  ·  " + tildePath(a.cwd), S: "muted"}}},
 		ui.Row{Common: ui.Common{Key: "starters", Role: "agent.starters"}, Gap: ui.GapSM, Wrap: true, Children: starters},
@@ -336,7 +355,7 @@ func (a *app) entryNode(id string, e *entry) tern.Element {
 			head = ui.Spans(ui.Span{T: "Thought for " + fmtDuration(span.end.Sub(span.start).Round(time.Second)), S: "muted"})
 		}
 		return ui.Section{Common: ui.Common{Key: key, Role: role},
-			Head: head, Collapsible: true, Collapsed: !a.expandAll,
+			Head: head, Collapsible: true, Collapsed: it.Status != agent.ItemRunning && !a.expandAll,
 			Children: ui.Nodes(ui.Md{Text: it.Text})}
 	case agent.ItemToolCall:
 		if it.Tool == nil {
@@ -521,10 +540,14 @@ func (a *app) toolNode(key string, it agent.Item, depth int) tern.Element {
 			body = append(body, n)
 		}
 	}
-	collapsed := status != ui.Running && status != ui.Errored && look.Diff == "" && !a.expandAll
-	preview := ui.PreviewTail(4)
-	if look.Diff != "" {
-		preview = ui.PreviewLines(14)
+	isFileEdit := look.Diff != "" || c.Kind == agent.ToolEdit
+	collapsed := status != ui.Running && status != ui.Errored && !a.expandAll
+	if isFileEdit {
+		collapsed = status != ui.Errored && !a.expandAll
+	}
+	var preview ui.Preview
+	if !isFileEdit {
+		preview = ui.PreviewTail(4)
 	}
 	frame := ui.FrameCard
 	if look.Inline && status != ui.Errored {
@@ -875,7 +898,7 @@ func (a *app) composerNode() tern.Element {
 			// As omp does: the goal the agent works toward, quoted.
 			placeholder = "“" + firstLine(a.goal.Objective) + "”"
 		case a.running():
-			placeholder = "Queue a follow-up · Ctrl+Enter steers the current turn"
+			placeholder = "Enter steers now · Ctrl+Enter queues · Esc stops"
 		}
 	}
 	editor := ui.Editor{
@@ -924,11 +947,11 @@ func (a *app) composerBar() tern.Element {
 				ui.Text{Text: text},
 			)}
 	}
-	model := chip("model", "omp.composer.model", "model", shortModel(a.model), "Model · click or /model to change", func() { a.cmdModel("") }).(ui.Row)
+	model := chip("model", "omp.composer.model", modelBrandIcon(a.model), shortModel(a.model), "Model: " + shortModel(a.model), func() { a.cmdModel("") }).(ui.Row)
 	model.Children = append(model.Children, ui.Icon{Name: "chev"}) // the caret: it opens a menu
 	bar := []tern.Element{model}
-	if a.effort != "" {
-		bar = append(bar, chip("effort", "omp.composer.effort", "brain", string(a.effort), "Reasoning effort · click or /effort", func() { a.cmdEffort("") }))
+	if a.effort != "" || len(a.backend.Efforts()) > 0 {
+		bar = append(bar, chip("effort", "omp.composer.effort", "brain", firstNonEmpty(string(a.effort), "effort"), "Reasoning effort · click or /effort", func() { a.cmdEffort("") }))
 	}
 	bar = append(bar, a.extras())
 	for i, l := range a.rateLimitsLocked() {
@@ -947,6 +970,12 @@ func (a *app) composerBar() tern.Element {
 			Spans: []ui.Span{{T: fmt.Sprintf("$%.2f", a.costUSD), S: "muted"}}})
 	}
 	if a.running() {
+		if strings.TrimSpace(a.composer.String()) != "" || len(a.attachments) > 0 {
+			bar = append(bar, ui.Row{Common: ui.Common{Key: "steer", Role: "omp.composer.send", Title: "Steer current turn (enter)",
+				OnClick: func(*tern.Action) { a.locked(func() { a.submitLocked(agent.DeliverSteer) }) }}, Gap: ui.GapXS, Align: ui.AlignCenter, Children: ui.Nodes(
+				ui.Text{Text: "Steer"},
+			)})
+		}
 		bar = append(bar, ui.Row{Common: ui.Common{Key: "stop", Role: "omp.composer.stop", Title: "Interrupt (esc)",
 			OnClick: func(*tern.Action) { a.locked(a.interruptLocked) }}, Gap: ui.GapXS, Align: ui.AlignCenter, Children: ui.Nodes(
 			ui.Text{Text: "Stop"},
@@ -989,8 +1018,12 @@ func (a *app) extras() tern.Element {
 	if a.mode != agent.PermissionDefault && a.mode != "" {
 		modeTone = ui.ToneWarning
 	}
-	seg(ui.Seg{Common: ui.Common{Key: "mode", Tone: modeTone, Title: "Permission mode · Shift+Tab or click to cycle",
-		OnClick: func(*tern.Action) { a.locked(a.cycleModeLocked) }}, Icon: "shield", Text: modeLabel(a.mode), Priority: 7})
+	seg(ui.Seg{Common: ui.Common{Key: "mode", Tone: modeTone, Title: "Permission mode · click to choose",
+		OnClick: func(*tern.Action) { a.locked(func() { a.cmdMode("") }) }}, Icon: "shield", Text: a.modeLabel(a.mode), Priority: 7})
+	if a.cwd != "" {
+		seg(ui.Seg{Common: ui.Common{Key: "cwd", Title: a.cwd + " · click to switch folder",
+			OnClick: func(*tern.Action) { a.locked(a.cmdPickFolder) }}, Icon: "folder", Text: tildePath(a.cwd), Priority: 6})
+	}
 	if n := len(a.queued); n > 0 {
 		seg(ui.Seg{Common: ui.Common{Key: "queued"}, Icon: "inbox", Text: fmt.Sprintf("%d queued", n), Priority: 5})
 	}
@@ -1004,22 +1037,41 @@ func (a *app) extras() tern.Element {
 // shellNode draws a command as omp does: "Bash" and what it is for, the
 // command as a highlighted script clamped to a few lines, its output
 // clamped too, and a footer with how it ended.
+func unwrapShellCommand(cmd string) string {
+	s := strings.TrimSpace(cmd)
+	for _, flag := range []string{" -Command ", " -command ", " -c ", " /c ", " /C "} {
+		if idx := strings.Index(s, flag); idx > 0 {
+			head := strings.ToLower(s[:idx])
+			if strings.Contains(head, "pwsh") || strings.Contains(head, "powershell") || strings.Contains(head, "cmd.exe") || strings.HasSuffix(head, "bash") || strings.HasSuffix(head, "sh") {
+				inner := strings.TrimSpace(s[idx+len(flag):])
+				if len(inner) >= 2 && ((inner[0] == '"' && inner[len(inner)-1] == '"') || (inner[0] == 39 && inner[len(inner)-1] == 39)) {
+					inner = inner[1 : len(inner)-1]
+				}
+				return strings.TrimSpace(inner)
+			}
+		}
+	}
+	return s
+}
+
 func (a *app) shellNode(key string, it agent.Item, look toolLook, status ui.RunState) tern.Element {
 	c := it.Tool
-	command := strings.TrimSpace(look.Target)
+	command := unwrapShellCommand(look.Target)
 	title := "Shell"
 	if c.Name == "Bash" {
 		title = "Bash"
 	}
+	collapsed := status != ui.Running && status != ui.Errored && !a.expandAll
 	t := ui.Tool{
 		CommonWithoutTitle: ui.CommonWithoutTitle{Key: key, Role: "omp.tool.bash"},
 		Name:               "bash",
 		Title:              ui.T(title),
-		Intent:             firstNonEmpty(a.toolSummary[it.ID], command),
+		Intent:             firstNonEmpty(a.toolSummary[it.ID], firstLine(command)),
 		Status:             status,
 		Frame:              ui.FrameInline,
 		Collapsible:        true,
-		Collapsed:          new(false),
+		Collapsed:          &collapsed,
+		Preview:            ui.PreviewTail(4),
 	}
 	// The purpose heads the card when the model gave one; otherwise the
 	// command does, and the script below only repeats a long one.
@@ -1147,6 +1199,10 @@ func modelEffort(s *agent.Subagent) string {
 }
 
 func shortModel(m string) string {
+	m = strings.TrimPrefix(m, "custom:")
+	m = strings.TrimSuffix(m, "-0")
+	m = strings.TrimSpace(m)
+	if i := strings.IndexByte(m, 47); i > 0 { m = m[i+1:] }
 	return firstNonEmpty(strings.TrimPrefix(m, "claude-"), "default model")
 }
 
@@ -1393,4 +1449,93 @@ func withMark(el tern.Element, m ui.Mark) tern.Element {
 		return n
 	}
 	return el
+}
+
+
+func modelBrandIcon(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case strings.Contains(m, "claude") || strings.Contains(m, "anthropic"):
+		return "provider-anthropic"
+	case strings.Contains(m, "gpt") || strings.Contains(m, "openai") || strings.Contains(m, "codex") ||
+		strings.HasPrefix(m, "o1") || strings.HasPrefix(m, "o3") || strings.HasPrefix(m, "o4"):
+		return "provider-openai"
+	case strings.Contains(m, "gemini") || strings.Contains(m, "google"):
+		return "provider-gemini"
+	case strings.Contains(m, "deepseek"):
+		return "provider-deepseek"
+	case strings.Contains(m, "kimi") || strings.Contains(m, "moonshot"):
+		return "provider-kimi-code"
+	case strings.Contains(m, "qwen"):
+		return "provider-qwen-portal"
+	case strings.Contains(m, "grok") || strings.Contains(m, "xai"):
+		return "provider-xai"
+	case strings.Contains(m, "glm") || strings.Contains(m, "zhipu"):
+		return "provider-zhipu-coding-plan"
+	case strings.Contains(m, "minimax"):
+		return "provider-minimax"
+	case strings.Contains(m, "muse") || strings.Contains(m, "llama") || strings.Contains(m, "meta"):
+		return "provider-meta"
+	default:
+		return "model"
+	}
+}
+
+func isGroupableShell(it agent.Item) bool {
+	return it.Kind == agent.ItemToolCall && it.Tool != nil &&
+		it.Tool.Kind == agent.ToolShell &&
+		it.Status == agent.ItemDone && !it.Tool.IsError
+}
+
+func (a *app) shellGroupNode(ids []string) tern.Element {
+	var sig strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&sig, "%s:%d,", id, a.entries[id].ver)
+	}
+	fmt.Fprint(&sig, a.expandAll)
+	if c, ok := a.shellGroups[ids[0]]; ok && c.sig == sig.String() {
+		return c.node
+	}
+	node := a.buildShellGroup(ids)
+	a.shellGroups[ids[0]] = cachedNode{sig: sig.String(), node: node}
+	return node
+}
+
+func (a *app) buildShellGroup(ids []string) tern.Element {
+	var kids []tern.Element
+	var took time.Duration
+	for _, id := range ids {
+		e := a.entries[id]
+		if e.item.Tool != nil {
+			took += e.item.Tool.Duration
+		}
+		if e.node != nil {
+			kids = append(kids, e.node)
+		}
+	}
+	collapsed := !a.expandAll
+	t := ui.Tool{
+		CommonWithoutTitle: ui.CommonWithoutTitle{Key: "shells" + entryKey(ids[0]), Role: "omp.tool.bash"},
+		Name:               "bash",
+		Title:              ui.T("Ran"),
+		Target:             ui.T(plural(len(ids), "command")),
+		TargetKind:         ui.TargetText,
+		Status:             ui.Done,
+		Frame:              ui.FrameInline,
+		Collapsible:        true,
+		Collapsed:          &collapsed,
+		Children:           kids,
+	}
+	if took > 0 {
+		t.Took = ms(float64(took.Milliseconds()))
+	}
+	return t
+}
+
+
+func welcomeLogoIcon(name string) string {
+	if strings.EqualFold(name, "pi") {
+		return "pi-mark"
+	}
+	return "app-" + strings.ToLower(name)
 }

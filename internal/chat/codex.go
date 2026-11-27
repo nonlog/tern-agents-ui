@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"os"
 	"path/filepath"
+	"strings"
 
 	agent "github.com/saanuregh/agent-cli-connector"
 	"github.com/saanuregh/agent-cli-connector/codex"
@@ -23,10 +25,74 @@ func (codexBackend) Command() string            { return "tcodex" }
 func (b codexBackend) Provider() agent.Provider { return b.provider }
 
 // DefaultModel is empty, so ~/.codex/config.toml chooses the model.
-func (codexBackend) DefaultModel() string { return "" }
+func (codexBackend) DefaultModel() string { return parseCodexDefaultModel() }
 
-func (codexBackend) Defaults(string) (agent.PermissionMode, agent.Effort) { return "", "" }
+func parseCodexDefaultModel() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" { return "" }
+	data, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if err != nil { return "" }
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") { continue }
+		if strings.HasPrefix(line, "[") { break }
+		k, v, ok := strings.Cut(line, "=")
+		if ok && strings.TrimSpace(k) == "model" {
+			return strings.Trim(strings.TrimSpace(v), string([]byte{34, 39}))
+		}
+	}
+	return ""
+}
 
+func (codexBackend) Defaults(string) (agent.PermissionMode, agent.Effort) {
+	return parseCodexConfigDefaults()
+}
+
+func parseCodexConfigDefaults() (agent.PermissionMode, agent.Effort) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", ""
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if err != nil {
+		return "", ""
+	}
+	var approval, sandbox, effort string
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			break
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		v = strings.Trim(v, string([]byte{'"', 39}))
+		switch k {
+		case "approval_policy":
+			approval = v
+		case "sandbox_mode":
+			sandbox = v
+		case "model_reasoning_effort":
+			effort = v
+		}
+	}
+	var mode agent.PermissionMode
+	switch {
+	case approval == "never" && sandbox == "danger-full-access":
+		mode = agent.PermissionBypass
+	case sandbox == "read-only":
+		mode = agent.PermissionReadOnly
+	case approval == "on-request" && sandbox == "workspace-write":
+		mode = agent.PermissionDefault
+	}
+	return mode, agent.Effort(effort)
+}
 func (codexBackend) Prepare(cfg *agent.Config) { cfg.ProviderOptions = &codex.SessionOptions{} }
 
 // Flags are Codex's own: the service tier, the personality, and how much

@@ -61,8 +61,8 @@ func init() {
 		{"fork", "", "Continue in a copy of this conversation", (*app).cmdFork, featNone},
 		{"rewind", "", "Go back to an earlier message (also Esc Esc)", (*app).cmdRewind, featNone},
 		{"model", "[model]", "Choose the model", (*app).cmdModel, featNone},
-		{"effort", "[level]", "Choose the reasoning effort", (*app).cmdEffort, featNone},
-		{"mode", "[mode]", "Choose the permission mode (also Shift+Tab)", (*app).cmdMode, featNone},
+		{"effort", "[level]", "Choose the reasoning effort (also Shift+Tab)", (*app).cmdEffort, featNone},
+		{"mode", "[mode]", "Choose the permission mode", (*app).cmdMode, featNone},
 		{"compact", "[instructions]", "Summarize the conversation to free context", (*app).cmdCompact, featNone},
 		{"title", "[title]", "Name this conversation; with no title, Claude names it", (*app).cmdTitle, featNone},
 		{"context", "", "Show what fills the context window, live (also click the ring)", (*app).cmdContext, featNone},
@@ -81,7 +81,7 @@ func init() {
 		{"permissions", "", "Show the permission rules in effect", (*app).cmdPermissions, featPermissionRules},
 		{"usage", "", "Show plan usage and rate limits", (*app).cmdUsage, featPlanUsage},
 		{"reload", "", "Reload skills, plugins and output styles", (*app).cmdReload, featReload},
-		{"cd", "<folder>", "Move this conversation to another folder", (*app).cmdCd, featCd},
+		{"cd", "<folder>", "Move this conversation to another folder", (*app).cmdCd, featNone},
 		{"doctor", "", "Check the agent's CLI: version, sign-in, capabilities", (*app).cmdDoctor, featNone},
 		{"archive", "", "Archive this conversation", (*app).cmdArchive, featArchive},
 		{"unarchive", "", "Bring this conversation back from the archive", (*app).cmdUnarchive, featArchive},
@@ -433,8 +433,9 @@ func (a *app) cmdModel(arg string) {
 	var items []choice
 	for _, m := range a.models {
 		id := m.ID
-		c := choice{Label: firstNonEmpty(m.DisplayName, m.ID), Detail: m.Description, Icon: "cpu",
+		c := choice{Label: shortModel(firstNonEmpty(m.DisplayName, m.ID)), Detail: m.Description, Icon: modelBrandIcon(firstNonEmpty(m.ID, m.DisplayName)),
 			Current: m.ID == a.model || (m.ResolvedID != "" && m.ResolvedID == a.model), Run: func() { a.setModelLocked(id) }}
+		if strings.Contains(strings.ToLower(m.ID+" "+m.DisplayName), "muse") { c.Tag = "muse" }
 		if len(m.Efforts) > 0 {
 			c.Badges = append(c.Badges, "effort")
 		}
@@ -448,7 +449,7 @@ func (a *app) cmdModel(arg string) {
 	}
 	if _, isClaude := a.backend.(claudeBackend); len(items) == 0 && isClaude {
 		for _, id := range []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1"} {
-			items = append(items, choice{Label: id, Icon: "cpu", Current: id == a.model, Run: func() { a.setModelLocked(id) }})
+			items = append(items, choice{Label: id, Icon: modelBrandIcon(id), Current: id == a.model, Run: func() { a.setModelLocked(id) }})
 		}
 	}
 	if len(items) == 0 {
@@ -534,10 +535,10 @@ func (a *app) cmdMode(arg string) {
 	var items []choice
 	for _, m := range modes {
 		mode := m
-		items = append(items, choice{Label: modeLabel(mode), Detail: modeHelp[mode], Icon: "shield", Current: mode == a.mode,
+		items = append(items, choice{Label: a.modeLabel(mode), Detail: a.modeHelpText(mode), Icon: "shield", Current: mode == a.mode,
 			Run: func() { a.setModeLocked(mode) }})
 	}
-	a.openPickerLocked(&menu{title: "Permission mode", subtitle: "Shift+Tab cycles", noun: "modes", icon: "shield", items: items})
+	a.openPickerLocked(&menu{title: "Permission mode", subtitle: "Click to choose", noun: "modes", icon: "shield", items: items})
 }
 
 var modeHelp = map[agent.PermissionMode]string{
@@ -547,6 +548,40 @@ var modeHelp = map[agent.PermissionMode]string{
 	agent.PermissionBypass:      "run everything without asking",
 	agent.PermissionDontAsk:     "deny whatever would ask",
 	agent.PermissionAuto:        "a classifier approves each call",
+}
+
+func (a *app) modeLabel(m agent.PermissionMode) string {
+	_, isCodex := a.backend.(codexBackend)
+	_, isPi := a.backend.(piBackend)
+	if isCodex || isPi {
+		switch m {
+		case agent.PermissionBypass:
+			return "full access"
+		case agent.PermissionDefault, "":
+			return "default"
+		case agent.PermissionReadOnly:
+			return "read only"
+		case agent.PermissionPlan:
+			return "plan"
+		case agent.PermissionDontAsk:
+			return "don't ask"
+		case agent.PermissionAuto:
+			return "auto"
+		}
+	}
+	return modeLabel(m)
+}
+
+func (a *app) modeHelpText(m agent.PermissionMode) string {
+	if _, isCodex := a.backend.(codexBackend); isCodex {
+		switch m {
+		case agent.PermissionBypass:
+			return "full access without approval prompts"
+		case agent.PermissionReadOnly:
+			return "read-only sandbox"
+		}
+	}
+	return modeHelp[m]
 }
 
 func modeLabel(m agent.PermissionMode) string {
@@ -636,7 +671,7 @@ func (a *app) cmdStatus(string) {
 	row("Directory", a.cwd)
 	row("Model", a.model)
 	row("Effort", string(a.effort))
-	row("Permission mode", modeLabel(a.mode))
+	row("Permission mode", a.modeLabel(a.mode))
 	row(a.backend.Product(), a.info.Version)
 	if acct := a.accountLocked(); acct.known {
 		row("Account", acct.label)
@@ -1081,15 +1116,103 @@ func (a *app) effortLevelsLocked() []string {
 // modeListLocked lists the permission modes the session accepts: auto only
 // when the model supports it, and bypassing permissions only when the
 // session started that way, since Claude Code refuses to switch to it.
+func (a *app) cycleEffortLocked() {
+	levels := a.effortLevelsLocked()
+	if len(levels) == 0 {
+		return
+	}
+	idx := slices.Index(levels, string(a.effort))
+	next := agent.Effort(levels[(idx+1)%len(levels)])
+	a.setEffortLocked(next)
+}
+
 func (a *app) modeListLocked() []agent.PermissionMode {
+	_, isCodex := a.backend.(codexBackend)
+	_, isPi := a.backend.(piBackend)
 	modes := modeCycle
+	switch {
+	case isPi:
+		modes = []agent.PermissionMode{agent.PermissionBypass, agent.PermissionDefault, agent.PermissionAcceptEdits, agent.PermissionReadOnly, agent.PermissionPlan}
+	case isCodex:
+		modes = []agent.PermissionMode{agent.PermissionBypass, agent.PermissionDefault, agent.PermissionReadOnly, agent.PermissionPlan}
+	}
 	if a.sess != nil {
 		if m := a.sess.Capabilities().PermissionModes; len(m) > 0 {
 			modes = m
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(modes), func(m agent.PermissionMode) bool {
-		return m == agent.PermissionAuto && !a.autoModeLocked() ||
-			m == agent.PermissionBypass && a.base.PermissionMode != agent.PermissionBypass && !bypassAllowed(a.base)
+	out := slices.DeleteFunc(slices.Clone(modes), func(m agent.PermissionMode) bool {
+		if isCodex && m == agent.PermissionAcceptEdits {
+			return true
+		}
+		if m == agent.PermissionAuto && !a.autoModeLocked() {
+			return true
+		}
+		if !isCodex && !isPi && m == agent.PermissionBypass && a.base.PermissionMode != agent.PermissionBypass && !bypassAllowed(a.base) {
+			return true
+		}
+		return false
 	})
+	if (isPi || isCodex) && a.mode == agent.PermissionBypass && !slices.Contains(out, agent.PermissionBypass) {
+		out = append([]agent.PermissionMode{agent.PermissionBypass}, out...)
+	}
+	return out
+}
+
+func (a *app) switchFolderLocked(clean string) {
+	if st, err := os.Stat(clean); err != nil || !st.IsDir() {
+		a.toastLocked("error", "Folder not found: "+clean)
+		return
+	}
+	a.cwd = clean
+	a.base.Cwd = clean
+	a.branch, a.branchAt = "", time.Time{}
+	a.base.Resume = ""
+	if a.sess != nil {
+		a.cmdNew("")
+	} else {
+		a.toastLocked("info", "Working directory: "+clean)
+	}
+	a.changed()
+}
+
+func (a *app) cmdPickFolder() {
+	var items []choice
+	seen := map[string]bool{}
+	addDir := func(path, label string, current bool) {
+		clean := filepath.Clean(path)
+		key := strings.ToLower(clean)
+		if seen[key] { return }
+		seen[key] = true
+		icon := "folder"
+		if current { icon = "folder-open" }
+		items = append(items, choice{
+			Label: label, Detail: clean, Icon: icon, Current: current,
+			Run: func() { a.switchFolderLocked(clean) },
+		})
+	}
+	if a.cwd != "" { addDir(a.cwd, filepath.Base(a.cwd), true) }
+	const wsRoot = "D:\\Workspace"
+	if entries, err := os.ReadDir(wsRoot); err == nil {
+		var names []string
+		for _, e := range entries {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") { names = append(names, e.Name()) }
+		}
+		slices.SortFunc(names, func(x, y string) int {
+			if x == "General" { return -1 }
+			if y == "General" { return 1 }
+			return strings.Compare(strings.ToLower(x), strings.ToLower(y))
+		})
+		for _, name := range names { addDir(filepath.Join(wsRoot, name), name, false) }
+	}
+	items = append(items, choice{
+		Label:  "Custom path (/cd)...",
+		Detail: "Type or paste any folder path in the input box",
+		Icon:   "folder-plus",
+		Run: func() {
+			a.composer.set("/cd ")
+			a.changed()
+		},
+	})
+	a.openPickerLocked(&menu{title: "Working directory", subtitle: "Enter or Choose to switch", noun: "folders", icon: "folder", items: items})
 }

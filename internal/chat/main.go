@@ -136,7 +136,7 @@ func Main(b backend) {
 	}
 	a := newApp(ctx, b, cfg, logger)
 	a.session, a.tty = s, tty
-	sf, err := s.Open(tern.SurfaceOptions{Mode: tern.Inline, Title: b.Name() + " · " + filepath.Base(dir), Role: "agent.chat"})
+	sf, err := s.Open(tern.SurfaceOptions{Mode: tern.Inline, Title: b.Name() + " · " + filepath.Base(dir), Role: "omp.session"})
 	if err != nil {
 		_ = s.Close()
 		fail(err)
@@ -463,4 +463,10 @@ const stylesheet = `
 [data-role='agent.context.pct'] { min-width: 50px; }
 .sf-md ol, .sf-md ul { padding-left: 24px; }
 .sf-md .sf-t-path { font-family: var(--mono); font-size: 0.92em; }
+/* Clean centered agent welcome without omp animations */
+.sf-card[data-role='agent.welcome'] { overflow: visible; border-radius: 0; background: none !important; box-shadow: none !important; margin: auto; }
+.sf-card[data-role='agent.welcome'] > .sf-card-body { align-items: center; gap: 0; padding: 28px 16px 12px; }
+[data-role='agent.welcome.lockup'] { justify-content: center; align-items: center; gap: 14px !important; height: auto !important; }
+[data-role='agent.welcome.wordmark'] { font: 700 32px/1.15 var(--sans); letter-spacing: -0.02em; }
+.sf-col:not([data-role]):has(> [data-role^='omp.editor'])::before, .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::after { display: none !important; animation: none !important; }
 `

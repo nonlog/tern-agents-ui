@@ -206,6 +206,8 @@ func clipboardText(ctx context.Context) (string, error) {
 	switch runtime.GOOS {
 	case "darwin":
 		tools = [][]string{{"pbpaste"}}
+	case "windows":
+		return winClipboardText(ctx)
 	default:
 		if os.Getenv("WAYLAND_DISPLAY") != "" {
 			tools = append(tools, []string{"wl-paste", "--no-newline", "--type", "text/plain"})
@@ -233,6 +235,11 @@ func clipboardImage(ctx context.Context) ([]byte, error) {
 	}
 	var tried []string
 	switch runtime.GOOS {
+	case "windows":
+		if !winClipboardHasImage() { return nil, fmt.Errorf("the clipboard holds no image") }
+		tried = append(tried, "powershell")
+		{ ps := "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img=[Windows.Forms.Clipboard]::GetImage(); if($img){$ms=New-Object IO.MemoryStream; $img.Save($ms,[Drawing.Imaging.ImageFormat]::Png); $b=$ms.ToArray(); [Console]::OpenStandardOutput().Write($b,0,$b.Length)}"; if out, err := run("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps); err == nil && len(out) > 8 && bytes.HasPrefix(out, []byte{0x89, 0x50, 0x4e, 0x47}) { return out, nil } }
+		return nil, fmt.Errorf("the clipboard holds no image")
 	case "darwin":
 		tried = append(tried, "pngpaste")
 		if out, err := run("pngpaste", "-"); err == nil && len(out) > 0 {

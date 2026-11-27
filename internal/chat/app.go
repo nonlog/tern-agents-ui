@@ -43,6 +43,7 @@ type app struct {
 	otherLimitOrder []string                     // their ids, in the order they first came
 	account         accountInfo                  // Codex: the signed-in account
 	readGroups      map[string]cachedNode        // built "Read N files" rows by their first read
+	shellGroups     map[string]cachedNode        // built "Ran N commands" rows by their first shell call
 	demo            bool                         // a -demo screen: nothing starts Claude
 	sent            bool                         // a message was sent, so the conversation is stored
 	turnSeen        map[string]bool              // turns that started or ended, so a late send can't mark them queued
@@ -186,6 +187,7 @@ type choice struct {
 	Detail  string
 	Run     func()
 	Icon    string
+	Tag     string
 	Current bool           // marked with a check
 	Facts   map[string]any // values for the picker's columns
 	Badges  []string
@@ -248,6 +250,7 @@ func (a *app) resetLocked() {
 	a.turnSeen, a.countedResult = map[string]bool{}, nil
 	a.lastOutcome = activity{state: "idle"}
 	a.readGroups = map[string]cachedNode{}
+	a.shellGroups = map[string]cachedNode{}
 	a.queuedTurns = map[string]*agent.Turn{}
 	a.openScripts = map[string]bool{}
 	a.summaries, a.toolStart, a.stdin, a.hookRunning, a.resumedAt = map[string]bool{}, map[string]time.Time{}, map[string]string{}, "", -1
@@ -747,8 +750,8 @@ func (a *app) apply(ev agent.Event) {
 			// A hook that says something is shown, folded: Claude Code passes
 			// what SessionStart and UserPromptSubmit hooks print to the model,
 			// and shows its own users none of it.
-			if out := strings.TrimSpace(ev.Output); out != "" {
-				a.addLocal(hookCard(ev.Event, ev.Name, out))
+			if out := strings.TrimSpace(ev.Output); !isNoisyHookOutput(out) {
+				a.addOrMergeHookLocked(ev.Event, ev.Name, out)
 			}
 		}
 	case *agent.Notice:
@@ -847,6 +850,12 @@ func (a *app) dropRequestLocked(id string) {
 // upsertLocked records the latest state of it. Subagent items are kept for
 // their Agent call but not listed in the main order.
 func (a *app) upsertLocked(it agent.Item) {
+	if it.Kind == agent.ItemUserMessage && !it.Synthetic && it.ID != "first-message" {
+		if _, hasStandIn := a.entries["first-message"]; hasStandIn {
+			delete(a.entries, "first-message")
+			a.order = slices.DeleteFunc(a.order, func(id string) bool { return id == "first-message" })
+		}
+	}
 	e, ok := a.entries[it.ID]
 	if !ok {
 		e = &entry{}
@@ -1069,4 +1078,60 @@ func (a *app) takeReveal() bool {
 	r := a.revealRewind && a.rewind != nil
 	a.revealRewind = false
 	return r
+}
+
+
+// isNoisyHookOutput filters empty or trivial JSON acks (e.g. "{}") from hook cards.
+func isNoisyHookOutput(out string) bool {
+	s := strings.TrimSpace(out)
+	if s == "" || s == "{}" || s == "null" || s == "[]" {
+		return true
+	}
+	if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") && !strings.Contains(s, "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(s), &m) == nil {
+			if len(m) == 0 {
+				return true
+			}
+			_, hasMsg := m["systemMessage"]
+			_, hasCtx := m["additionalContext"]
+			_, hasReason := m["reason"]
+			if !hasMsg && !hasCtx && !hasReason && len(m) <= 2 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// addOrMergeHookLocked coalesces consecutive hooks of the same event into one folded card.
+func (a *app) addOrMergeHookLocked(event, name, out string) {
+	card := hookCard(event, name, out)
+	if len(a.order) > 0 {
+		lastID := a.order[len(a.order)-1]
+		if prev := a.entries[lastID]; prev != nil && prev.local != nil {
+			prefix := firstNonEmpty(event, name) + " hook"
+			if prev.local.Title == prefix || strings.HasPrefix(prev.local.Title, prefix+"s (") {
+				count := 2
+				if idx := strings.Index(prev.local.Title, "("); idx >= 0 {
+					var n int
+					if _, err := fmt.Sscanf(prev.local.Title[idx:], "(%d)", &n); err == nil && n >= 2 {
+						count = n + 1
+					}
+				}
+				merged := prev.local.Text + "\n---\n" + out
+				lines := strings.Count(merged, "\n") + 1
+				meta := plural(lines, "line")
+				if event == "SessionStart" || event == "UserPromptSubmit" {
+					meta += " added to the context"
+				}
+				prev.local.Title = fmt.Sprintf("%ss (%d)", prefix, count)
+				prev.local.Meta = meta
+				prev.local.Text = tail(merged, 8000)
+				prev.ver++
+				return
+			}
+		}
+	}
+	a.addLocal(card)
 }

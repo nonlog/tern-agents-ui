@@ -123,7 +123,7 @@ func (a *app) sessionPrefs() []ui.PrefsSection {
 	}
 	var modes []ui.PrefOption
 	for _, m := range a.modeListLocked() {
-		modes = append(modes, ui.PrefOption{Value: string(m), Label: modeLabel(m), Detail: modeHelp[m]})
+		modes = append(modes, ui.PrefOption{Value: string(m), Label: a.modeLabel(m), Detail: a.modeHelpText(m)})
 	}
 	var budgets []ui.PrefOption
 	for _, b := range thinkingBudgets {

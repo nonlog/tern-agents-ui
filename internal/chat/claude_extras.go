@@ -176,9 +176,9 @@ func (a *app) cmdReload(string) {
 
 // cmdCd moves the session to dir; files and commands then resolve there.
 func (a *app) cmdCd(arg string) {
-	dir := strings.TrimSpace(arg)
+	dir := strings.Trim(strings.TrimSpace(arg), `"'`)
 	if dir == "" {
-		a.toastLocked("info", "Usage: /cd <folder>")
+		a.cmdPickFolder()
 		return
 	}
 	if strings.HasPrefix(dir, "~/") {
@@ -192,6 +192,10 @@ func (a *app) cmdCd(arg string) {
 	dir = filepath.Clean(dir)
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		a.toastLocked("error", "Not a folder: "+tildePath(dir))
+		return
+	}
+	if !a.backend.Has(featCd) || a.sess == nil {
+		a.switchFolderLocked(dir)
 		return
 	}
 	gen := a.gen
@@ -242,7 +246,7 @@ func (a *app) mcpAuthLocked(verb, rest string) {
 		} else if len(bytes.TrimSpace(raw)) > 2 {
 			text = prettyJSON(raw)
 		}
-		return localCard{Title: "MCP " + verb + " · " + server, Text: text, Tone: "info"}, nil
+		return localCard{Title: "MCP " + verb + " Â· " + server, Text: text, Tone: "info"}, nil
 	})
 }
 
@@ -261,7 +265,7 @@ func (a *app) backgroundLocked() {
 		}
 		a.mu.Lock()
 		if ok {
-			a.toastLocked("success", "Moved to the background · /tasks shows it")
+			a.toastLocked("success", "Moved to the background Â· /tasks shows it")
 		} else {
 			a.toastLocked("info", "Nothing could move to the background")
 		}
@@ -287,10 +291,10 @@ func (a *app) cmdDoctor(string) {
 		}
 		var b strings.Builder
 		b.WriteString("| | |\n| --- | --- |\n")
-		fmt.Fprintf(&b, "| Installed | %v |\n| Version | %s |\n", st.Installed, firstNonEmpty(st.Version, "—"))
+		fmt.Fprintf(&b, "| Installed | %v |\n| Version | %s |\n", st.Installed, firstNonEmpty(st.Version, "â€”"))
 		if st.Auth != nil {
 			fmt.Fprintf(&b, "| Signed in | %v |\n| Method | %s |\n| Account | %s |\n| Plan | %s |\n",
-				st.Auth.Authenticated, firstNonEmpty(st.Auth.Method, "—"), firstNonEmpty(st.Auth.Email, "—"), firstNonEmpty(st.Auth.Plan, "—"))
+				st.Auth.Authenticated, firstNonEmpty(st.Auth.Method, "â€”"), firstNonEmpty(st.Auth.Email, "â€”"), firstNonEmpty(st.Auth.Plan, "â€”"))
 		}
 		if st.Err != nil {
 			fmt.Fprintf(&b, "| Problem | %s |\n", st.Err)
@@ -306,7 +310,7 @@ func (a *app) cmdDoctor(string) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if gen == a.gen {
-			a.addLocal(localCard{Title: "Doctor · " + a.backend.Product(), Text: b.String()})
+			a.addLocal(localCard{Title: "Doctor Â· " + a.backend.Product(), Text: b.String()})
 		}
 		return nil
 	})

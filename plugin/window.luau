@@ -1,45 +1,47 @@
--- Palette commands "New Claude chat" and "New Codex chat": run tclaude or
--- tcodex, built next to this folder in ../bin, in a pane beside the focused
--- one and in its directory.
+-- Palette commands for native Tern TSP chats (tclaude / tcodex / tpi) on Windows.
 
-local BIN = tern.plugin.dir .. "/../bin/"
-
-local function quote(s: string): string
-	return "'" .. string.gsub(s, "'", "'\\''") .. "'"
-end
-
-local function open(cx, command: string, extra: string)
+local function open(cx, command: string, extra: string, in_tab: boolean)
 	local id = cx.session:focused()
 	local pane = if id then cx.session:pane(id) else nil
 	local cwd = if pane and pane.cwd ~= "" then pane.cwd else nil
-	local launch = { command = quote(BIN .. command) .. extra, cwd = cwd }
-	if id then
-		cx.layout:split(id, "right", launch)
-	else
+	local launch = { command = command .. extra, cwd = cwd }
+	if in_tab or not id then
 		cx.layout:new_tab(launch)
+	else
+		cx.layout:split(id, "right", launch)
 	end
 end
 
 local agents = {
-	{ id = "claude", name = "Claude", command = "tclaude" },
-	{ id = "codex", name = "Codex", command = "tcodex" },
+	{ id = "pi", name = "Pi", command = "tpi", icon = "pi-mark" },
+	{ id = "claude", name = "Claude", command = "tclaude", icon = "app-claude" },
+	{ id = "codex", name = "Codex", command = "tcodex", icon = "app-codex" },
+	{ id = "droid", name = "Droid", command = "tdroid", icon = "droid-mark" },
 }
 
 for _, agent in ipairs(agents) do
 	tern.command({
 		id = agent.id .. "-chat",
 		title = "New " .. agent.name .. " chat",
-		icon = "app-" .. agent.id,
+		icon = agent.icon,
 		run = function(cx)
-			open(cx, agent.command, "")
+			open(cx, agent.command, "", true)
+		end,
+	})
+	tern.command({
+		id = agent.id .. "-chat-split",
+		title = "New " .. agent.name .. " chat (Split)",
+		icon = agent.icon,
+		run = function(cx)
+			open(cx, agent.command, "", false)
 		end,
 	})
 	tern.command({
 		id = agent.id .. "-continue",
 		title = "Continue last " .. agent.name .. " chat",
-		icon = "app-" .. agent.id,
+		icon = agent.icon,
 		run = function(cx)
-			open(cx, agent.command, " -continue")
+			open(cx, agent.command, " -continue", true)
 		end,
 	})
 end

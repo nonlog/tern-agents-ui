@@ -17,6 +17,7 @@ import (
 
 // modeCycle is what Shift+Tab steps through, as in Claude Code.
 var modeCycle = []agent.PermissionMode{agent.PermissionDefault, agent.PermissionAcceptEdits, agent.PermissionPlan}
+var codexModeCycle = []agent.PermissionMode{agent.PermissionBypass, agent.PermissionDefault, agent.PermissionReadOnly, agent.PermissionPlan}
 
 var imageExts = []string{".png", ".jpg", ".jpeg", ".gif", ".webp"}
 
@@ -103,11 +104,10 @@ func (a *app) key(k tern.Key) error {
 			a.submitLocked(agent.DeliverQueue)
 			return nil
 		case k.Is("enter"):
-			value := a.complete.items[a.complete.sel].Value
 			kind := a.complete.kind
 			if a.acceptCompletionLocked() {
-				// A command that takes no arguments runs at once.
-				if kind == "command" && !strings.HasSuffix(value, " ") {
+				// Enter runs any slash command immediately; Tab fills it into the composer.
+				if kind == "command" {
 					a.submitLocked(agent.DeliverQueue)
 				}
 				return nil
@@ -133,13 +133,17 @@ func (a *app) key(k tern.Key) error {
 	case k.Name == "v" && (k.Ctrl || k.Meta || k.Alt):
 		a.pasteClipboard()
 	case k.Is("enter"):
-		a.submitLocked(agent.DeliverQueue)
+		if a.running() && a.sess != nil && a.sess.Capabilities().Steer {
+			a.submitLocked(agent.DeliverSteer)
+		} else {
+			a.submitLocked(agent.DeliverQueue)
+		}
 	case k.Is("ctrl+enter"):
-		a.submitLocked(agent.DeliverSteer)
+		a.submitLocked(agent.DeliverQueue)
 	case k.Is("shift+enter"), k.Is("alt+enter"), k.Is("ctrl+j"):
 		c.insert("\n")
 	case k.Is("shift+tab"):
-		a.cycleModeLocked()
+		a.cycleEffortLocked()
 	case (k.Is("tab") || k.Is("right")) && empty && a.suggestion != "" && !a.running():
 		c.set(a.suggestion)
 		a.suggestion = ""
@@ -301,9 +305,9 @@ func (a *app) sendLocked(text string, delivery agent.Delivery) {
 		a.entries[standIn] = &entry{item: agent.Item{ID: standIn, Kind: agent.ItemUserMessage, Status: agent.ItemDone, Text: text}, ver: 1}
 		a.order = append(a.order, standIn)
 		a.launchLocked(func(started bool) {
-			delete(a.entries, standIn)
-			a.order = slices.DeleteFunc(a.order, func(o string) bool { return o == standIn })
 			if !started {
+				delete(a.entries, standIn)
+				a.order = slices.DeleteFunc(a.order, func(o string) bool { return o == standIn })
 				a.composer.set(text)
 				return
 			}
@@ -450,7 +454,9 @@ func (a *app) restoreQueuedLocked(ids []string, all bool) {
 
 func (a *app) cycleModeLocked() {
 	modes := modeCycle
-	if a.autoModeLocked() {
+	if _, isCodex := a.backend.(codexBackend); isCodex {
+		modes = codexModeCycle
+	} else if a.autoModeLocked() {
 		modes = append(slices.Clone(modeCycle), agent.PermissionAuto)
 	}
 	i := slices.Index(modes, a.mode)

@@ -181,7 +181,9 @@ func (a *app) pickerNode() tern.Element {
 	for _, i := range vis {
 		c := m.items[i]
 		id := fmt.Sprint("o", i)
+		if c.Tag != "" { id += "-" + c.Tag }
 		it := ui.PickerItem{ID: id, Label: ui.T(c.Label), Icon: ui.IconName(c.Icon), Facts: c.Facts, Mono: c.Mono, Dot: ui.Tone(c.Tone)}
+		if c.Tag != "" { it.Role = c.Tag; it.Tone = ui.Tone(c.Tag) }
 		if c.Detail != "" {
 			it.Detail = ui.Spans(ui.Span{T: c.Detail, S: "muted"})
 		}
@@ -203,6 +205,7 @@ func (a *app) pickerNode() tern.Element {
 	var preview []tern.Element
 	if len(vis) > 0 {
 		sel = fmt.Sprint("o", vis[m.sel])
+		if tag := m.items[vis[m.sel]].Tag; tag != "" { sel += "-" + tag }
 		if p := m.items[vis[m.sel]].Preview; p != "" {
 			preview = ui.Nodes(ui.Md{Common: ui.Common{Key: "preview"}, Text: p})
 		}
@@ -227,10 +230,14 @@ func (a *app) pickerNode() tern.Element {
 					if a.menu == nil {
 						return
 					}
+					idx := idOf(e.Item)
 					for vi, i := range a.menu.visible() {
-						if i == idOf(e.Item) {
+						if i == idx {
 							a.menu.sel = vi
 						}
+					}
+					if !a.menu.preview && len(a.menu.actions) == 0 && idx >= 0 {
+						a.pickLocked(idx)
 					}
 				})
 			},
