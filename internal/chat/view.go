@@ -942,7 +942,7 @@ func (a *app) composerBar() tern.Element {
 	model.Children = append(model.Children, ui.Icon{Name: "chev"}) // the caret: it opens a menu
 	bar := []tern.Element{model}
 	if a.effort != "" || len(a.backend.Efforts()) > 0 {
-		bar = append(bar, chip("effort", "omp.composer.effort", "brain", firstNonEmpty(string(a.effort), "effort"), "Reasoning effort · click or /effort", func() { a.cmdEffort("") }))
+		bar = append(bar, chip("effort", "agent.composer.effort", "brain", firstNonEmpty(string(a.effort), "effort"), "Reasoning effort · click or /effort", func() { a.cmdEffort("") }))
 	}
 	bar = append(bar, a.extras())
 	for i, l := range a.rateLimitsLocked() {

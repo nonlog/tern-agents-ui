@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -296,7 +297,7 @@ func (a *app) renderLoop() {
 		}
 		a.mu.Lock()
 		view := a.view()
-		act, name := a.activityLocked(), a.backend.Command()
+		act, name, paneTitle := a.activityLocked(), ternAppName(a.backend.Command()), a.paneTitleLocked()
 		// A question or the rewind bar replaces the editor; focus it again
 		// when it returns.
 		editor := a.rewind == nil && a.askRequestLocked() == nil
@@ -305,6 +306,7 @@ func (a *app) renderLoop() {
 			focused = false
 		}
 		if a.tty != nil {
+			a.tty.setTitle(paneTitle)
 			a.tty.report(name, act)
 		}
 		if err := a.surface.Render(view); err != nil {
@@ -1136,4 +1138,14 @@ func (a *app) addOrMergeHookLocked(event, name, out string) {
 		}
 	}
 	a.addLocal(card)
+}
+
+func (a *app) paneTitleLocked() string {
+	if t := strings.TrimSpace(a.info.Title); t != "" {
+		return a.backend.Name() + " \u00b7 " + t
+	}
+	if a.cwd != "" {
+		return a.backend.Name() + " \u00b7 " + filepath.Base(a.cwd)
+	}
+	return a.backend.Name()
 }

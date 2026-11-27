@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	agent "github.com/saanuregh/agent-cli-connector"
 	"github.com/saanuregh/agent-cli-connector/claude"
@@ -103,7 +104,7 @@ func Main(b backend) {
 	}
 
 	ctx := context.Background()
-	opts := tern.Options{App: b.Command(), Version: version,
+	opts := tern.Options{App: ternAppName(b.Command()), Version: version,
 		Features: []string{tern.FeatureEdit, tern.FeatureUndo, tern.FeatureSend}}
 	// Our own output writer lets the activity signals share the SDK's
 	// terminal; raw mode and signals are then ours to handle.
@@ -136,12 +137,15 @@ func Main(b backend) {
 	}
 	a := newApp(ctx, b, cfg, logger)
 	a.session, a.tty = s, tty
-	sf, err := s.Open(tern.SurfaceOptions{Mode: tern.Inline, Title: b.Name() + " · " + filepath.Base(dir), Role: "omp.session"})
+	sf, err := s.Open(tern.SurfaceOptions{Mode: tern.Inline, Title: b.Name() + " \u00b7 " + filepath.Base(dir), Role: "omp.session"})
 	if err != nil {
 		_ = s.Close()
 		fail(err)
 	}
 	a.surface = sf
+	if tty != nil {
+		tty.setTitle(b.Name() + " \u00b7 " + filepath.Base(dir))
+	}
 	_ = sf.Stylesheet("claude", stylesheet)
 	go a.renderLoop()
 
@@ -176,6 +180,21 @@ func Main(b backend) {
 		start.Resume = newestSession(ctx, a, dir)
 	}
 	a.start(start)
+	if tty != nil {
+		go func() {
+			for _, d := range []time.Duration{400 * time.Millisecond, 1200 * time.Millisecond, 2500 * time.Millisecond, 4500 * time.Millisecond} {
+				select {
+				case <-a.ctx.Done():
+					return
+				case <-time.After(d):
+					a.mu.Lock()
+					t := a.paneTitleLocked()
+					a.mu.Unlock()
+					tty.forceSetTitle(t)
+				}
+			}
+		}()
+	}
 
 	err = s.Run(a.ctx, func(in tern.Input) error {
 		switch in := in.(type) {
@@ -468,5 +487,35 @@ const stylesheet = `
 .sf-card[data-role='agent.welcome'] > .sf-card-body { align-items: center; gap: 0; padding: 28px 16px 12px; }
 [data-role='agent.welcome.lockup'] { justify-content: center; align-items: center; gap: 14px !important; height: auto !important; }
 [data-role='agent.welcome.wordmark'] { font: 700 32px/1.15 var(--sans); letter-spacing: -0.02em; }
+/* Reasoning effort pill (custom role so Tern Mobile never strips omp.composer.effort) */
+.sf-row[data-role='agent.composer.effort'] {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	height: 28px;
+	gap: 6px;
+	padding: 0 12px 0 10px;
+	border-radius: 999px;
+	background: none;
+	box-shadow: inset 0 0 0 1px var(--l2);
+	font: 500 12px/1 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t2);
+	white-space: nowrap;
+	cursor: pointer;
+}
+.sf-row[data-role='agent.composer.effort']:hover {
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l3);
+	color: var(--t1);
+}
+.sf-row[data-role='agent.composer.effort']:active {
+	background: var(--l2);
+	scale: 0.97;
+}
+.sf-row[data-role='agent.composer.effort'] > .sf-text { white-space: pre; }
+.sf-folded .sf-row[data-role='omp.composer.bar'] > [data-role='agent.composer.effort'] {
+	display: none;
+}
 .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::before, .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::after { display: none !important; animation: none !important; }
 `

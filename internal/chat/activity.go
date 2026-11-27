@@ -36,9 +36,10 @@ type activity struct {
 // ttyOut is the terminal's output, shared by the SDK and the status
 // reports so that neither writes inside the other's sequence.
 type ttyOut struct {
-	mu   sync.Mutex
-	f    *os.File
-	last string // the report last written
+	mu        sync.Mutex
+	f         *os.File
+	last      string // the report last written
+	lastTitle string // the OSC 0 title last written
 }
 
 func (t *ttyOut) Write(p []byte) (int, error) {
@@ -147,4 +148,54 @@ func (a *app) activityLocked() activity {
 		return activity{state: "working"}
 	}
 	return a.lastOutcome
+}
+
+
+// ternAppName maps each wrapper binary to a Tern built-in program key so both
+// desktop and Tern Mobile (where window.luau does not run) render the exact
+// agent icon via data-program.
+func ternAppName(cmd string) string {
+	switch cmd {
+	case "tclaude":
+		return "claude"
+	case "tcodex":
+		return "codex"
+	case "tpi":
+		return "omp"
+	default:
+		return cmd
+	}
+}
+
+// setTitle updates both the terminal OSC 0 title and the Windows console title
+// so ConPTY's default cmd.exe path never leaks into desktop or mobile tab titles.
+func (t *ttyOut) forceSetTitle(title string) {
+	if t == nil { return }
+	t.mu.Lock()
+	t.lastTitle = ""
+	t.mu.Unlock()
+	t.setTitle(title)
+}
+
+func (t *ttyOut) setTitle(title string) {
+	if t == nil {
+		return
+	}
+	clean := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, title))
+	if clean == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if clean == t.lastTitle {
+		return
+	}
+	t.lastTitle = clean
+	setConsoleTitle(clean)
+	_, _ = t.f.WriteString("]0;" + clean + "")
 }
