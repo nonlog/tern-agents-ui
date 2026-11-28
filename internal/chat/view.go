@@ -372,8 +372,6 @@ func (a *app) workingNode() tern.Element {
 		ui.Elapsed{Common: ui.Common{Key: "elapsed"}, Age: float64(time.Since(a.turnStart).Milliseconds()), Format: ui.ElapsedShort},
 		ui.Text{Common: ui.Common{Key: "sep", Role: "omp.working.sep"}, Text: "·"},
 		ui.Shimmer{Common: ui.Common{Key: "label", Role: "omp.working.label"}, Text: label},
-		ui.Row{Common: ui.Common{Key: "fill", Grow: 1}},
-		button("toggle-thinking", func() string { if a.showThinking { return "Hide thinking" }; return "Show thinking" }(), "subtle", func() { a.locked(func() { a.showThinking = !a.showThinking }) }),
 	}
 	if a.status == "compacting" {
 		children = append(children, ui.Progress{Common: ui.Common{Key: "progress"}})

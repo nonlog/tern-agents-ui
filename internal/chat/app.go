@@ -754,9 +754,10 @@ func (a *app) apply(ev agent.Event) {
 			// A hook that says something is shown, folded: Claude Code passes
 			// what SessionStart and UserPromptSubmit hooks print to the model,
 			// and shows its own users none of it.
-			if out := strings.TrimSpace(ev.Output); !isNoisyHookOutput(out) {
-				a.addOrMergeHookLocked(ev.Event, ev.Name, out)
-			}
+			// Routine background hook output (SessionStart, UserPromptSubmit,
+			// PostToolUse, etc.) is internal context plumbing; omit from the
+			// chat transcript so it matches Claude Code's clean UI. Failures
+			// and blocks still surface via toast above.
 		}
 	case *agent.Notice:
 		msg := ev.Message
