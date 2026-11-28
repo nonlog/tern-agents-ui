@@ -22,39 +22,21 @@ func (a *app) view() tern.View {
 }
 
 // mainRegion lays the transcript out the way Tern's chat skin expects:
-// each user message a card, and everything Claude does until the next one
+// each user message a card, and everything the agent does until the next one
 // grouped into one assistant turn, closed by its error and usage footer.
+// Multi-step turns fold all intermediate commentary, thoughts, and tool groups
+// into a Codex-style outer "Worked for …" section above the final reply.
 func (a *app) mainRegion() tern.Nodes {
 	var nodes tern.Nodes
-	var turn []tern.Element
-	var steps []string       // consecutive tool calls in the same step, folded Codex-style
+	var turnIDs []string     // non-local entry ids in the current assistant turn
 	var mark ui.Mark         // while rewinding: pick from the chosen message, drop after it
 	var later []tern.Element // command cards run during a turn, drawn after it
 	turnKey, userID := "", ""
-	flushSteps := func() {
-		if len(steps) == 0 {
-			return
+	flush := func(isLastTurn bool) {
+		var turn []tern.Element
+		if len(turnIDs) > 0 {
+			turn = a.buildTurnNodes(turnKey, userID, turnIDs, isLastTurn)
 		}
-		hasTool := false
-		for _, sid := range steps {
-			if se := a.entries[sid]; se != nil && se.item.Kind == agent.ItemToolCall {
-				hasTool = true
-				break
-			}
-		}
-		if hasTool {
-			turn = append(turn, a.stepGroupNode(steps))
-		} else {
-			for _, sid := range steps {
-				if se := a.entries[sid]; se != nil && se.node != nil {
-					turn = append(turn, se.node)
-				}
-			}
-		}
-		steps = nil
-	}
-	flush := func() {
-		flushSteps()
 		if userID != "" {
 			if f, ok := a.turnFails[a.turnOf(userID)]; ok {
 				turn = append(turn, a.failureNode(f, userID))
@@ -70,11 +52,11 @@ func (a *app) mainRegion() tern.Nodes {
 			nodes = append(nodes, ui.Col{Common: ui.Common{Key: turnKey, Role: "omp.assistant", Mark: mark}, Children: turn})
 		}
 		nodes = append(nodes, later...)
-		turn, turnKey, later = nil, "", nil
+		turnIDs, turnKey, later = nil, "", nil
 	}
 	for i, id := range a.order {
 		if i == a.resumedAt {
-			flush()
+			flush(false)
 			nodes = append(nodes, ui.Rule{Common: ui.Common{Key: "resumed", Role: "agent.resumed"}, Label: ui.T("Resumed")})
 		}
 		e := a.entries[id]
@@ -88,7 +70,7 @@ func (a *app) mainRegion() tern.Nodes {
 			continue // shown in the queue strip until it runs
 		}
 		if e.local == nil && e.item.Kind == agent.ItemUserMessage {
-			flush()
+			flush(false)
 			userID = id
 			if a.rewind != nil {
 				switch target := a.rewindTarget(); {
@@ -118,18 +100,174 @@ func (a *app) mainRegion() tern.Nodes {
 		if turnKey == "" {
 			turnKey = "turn" + entryKey(id)
 		}
-		if isGroupableStep(e.item) {
-			steps = append(steps, id)
-			continue
-		}
-		flushSteps()
-		turn = append(turn, e.node)
+		turnIDs = append(turnIDs, id)
 	}
-	flush()
+	flush(true)
 	if len(nodes) == 0 {
 		nodes = append(nodes, a.welcome())
 	}
 	return nodes
+}
+
+// buildTurnNodes lays out one assistant turn in Codex Desktop's 3-level
+// hierarchy: when a turn has tool work alongside a final reply (or multiple
+// interleaved work segments), all intermediate commentary, thoughts, and
+// collapsed tool groups fold into an outer "Worked for …" section, leaving
+// only the final assistant reply (and any trailing error) outside.
+func (a *app) buildTurnNodes(turnKey, userID string, turnIDs []string, isLastTurn bool) []tern.Element {
+	finalStart := len(turnIDs)
+	for finalStart > 0 {
+		se := a.entries[turnIDs[finalStart-1]]
+		if se == nil || (se.item.Kind != agent.ItemAssistantMessage && se.item.Kind != agent.ItemError) {
+			break
+		}
+		finalStart--
+	}
+	workIDs := turnIDs[:finalStart]
+	finalIDs := turnIDs[finalStart:]
+
+	var workNodes []tern.Element
+	var steps []string
+	nTools := 0
+	workRunning := false
+	flushSteps := func() {
+		if len(steps) == 0 {
+			return
+		}
+		hasTool := false
+		for _, sid := range steps {
+			if se := a.entries[sid]; se != nil && se.item.Kind == agent.ItemToolCall {
+				hasTool = true
+				break
+			}
+		}
+		if hasTool {
+			workNodes = append(workNodes, a.stepGroupNode(steps))
+		} else {
+			for _, sid := range steps {
+				if se := a.entries[sid]; se != nil && se.node != nil {
+					workNodes = append(workNodes, se.node)
+				}
+			}
+		}
+		steps = nil
+	}
+	for _, id := range workIDs {
+		se := a.entries[id]
+		if se == nil || se.node == nil {
+			continue
+		}
+		if se.item.Kind == agent.ItemToolCall {
+			nTools++
+		}
+		if se.item.Status == agent.ItemRunning {
+			workRunning = true
+		}
+		if isGroupableStep(se.item) {
+			steps = append(steps, id)
+			continue
+		}
+		flushSteps()
+		workNodes = append(workNodes, se.node)
+	}
+	flushSteps()
+
+	var out []tern.Element
+	if nTools > 0 && (len(finalIDs) > 0 || len(workNodes) > 1 || (isLastTurn && a.running())) {
+		turnRunning := isLastTurn && (a.running() || workRunning)
+		dur := a.turnWorkDuration(userID, workIDs)
+		keyPrefix := "work-"
+		collapsed := !a.expandAll
+		role := "agent.turn-work"
+		if turnRunning {
+			keyPrefix = "work-live-"
+			collapsed = false
+			role = "agent.turn-work.live"
+		}
+		out = append(out, ui.Section{
+			Common:      ui.Common{Key: keyPrefix + turnKey, Role: role},
+			Head:        ui.Spans(turnWorkHeader(dur, nTools, turnRunning)...),
+			Collapsible: true,
+			Collapsed:   collapsed,
+			Children:    workNodes,
+		})
+	} else {
+		out = append(out, workNodes...)
+	}
+	for _, id := range finalIDs {
+		if se := a.entries[id]; se != nil && se.node != nil {
+			out = append(out, se.node)
+		}
+	}
+	return out
+}
+
+func (a *app) turnWorkDuration(userID string, workIDs []string) time.Duration {
+	if userID != "" {
+		if u, ok := a.turnUsage[a.turnOf(userID)]; ok && u.duration > 0 {
+			return u.duration
+		}
+	}
+	var sum time.Duration
+	var firstTime, lastTime time.Time
+	if userID != "" {
+		if ue := a.entries[userID]; ue != nil && !ue.item.Time.IsZero() {
+			firstTime = ue.item.Time
+		}
+	}
+	for _, id := range workIDs {
+		se := a.entries[id]
+		if se == nil {
+			continue
+		}
+		if se.item.Tool != nil && se.item.Tool.Duration > 0 {
+			sum += se.item.Tool.Duration
+		}
+		if sp, ok := a.thinking[id]; ok && !sp.start.IsZero() && sp.end.After(sp.start) {
+			sum += sp.end.Sub(sp.start)
+		}
+		if !se.item.Time.IsZero() {
+			if firstTime.IsZero() || se.item.Time.Before(firstTime) {
+				firstTime = se.item.Time
+			}
+			if se.item.Time.After(lastTime) {
+				lastTime = se.item.Time
+			}
+		}
+	}
+	if sum > 0 {
+		return sum
+	}
+	if !firstTime.IsZero() && lastTime.After(firstTime) {
+		return lastTime.Sub(firstTime)
+	}
+	return 0
+}
+
+func fmtWorkDuration(d time.Duration) string {
+	if d < time.Second {
+		return "<1s"
+	}
+	r := d.Round(time.Second)
+	if r < time.Minute {
+		return fmt.Sprintf("%ds", int(r.Seconds()))
+	}
+	m := int(r / time.Minute)
+	s := int((r % time.Minute) / time.Second)
+	if s == 0 {
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%dm %ds", m, s)
+}
+
+func turnWorkHeader(dur time.Duration, nTools int, running bool) []ui.Span {
+	if running {
+		return []ui.Span{{T: "Working…", S: "muted", Fx: ui.FxShimmer}}
+	}
+	if dur > 0 {
+		return []ui.Span{{T: "Worked for " + fmtWorkDuration(dur), S: "muted"}}
+	}
+	return []ui.Span{{T: "Worked · " + plural(nTools, "step"), S: "muted"}}
 }
 
 // usageFooter is the quiet line under a finished turn, as omp draws it.
@@ -1707,7 +1845,7 @@ func (a *app) buildStepGroup(ids []string) tern.Element {
 		}
 	}
 
-	collapsed := !a.expandAll && !a.showThinking
+	collapsed := !a.expandAll
 	t := ui.Tool{
 		CommonWithoutTitle: ui.CommonWithoutTitle{Key: "steps" + entryKey(ids[0]), Role: "agent.step-group"},
 		Name:               iconName,

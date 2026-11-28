@@ -240,3 +240,102 @@ func TestCodexStyleStepGrouping(t *testing.T) {
 		t.Fatalf("unexpected finished group: status=%v title=%v", grp2.Status, grp2.Title)
 	}
 }
+
+func TestCodexStyleThreeLevelTurnWork(t *testing.T) {
+	a := newApp(context.Background(), piBackend{}, agent.Config{}, nil)
+	a.mu.Lock()
+	a.status = "idle"
+	a.upsertLocked(agent.Item{ID: "u1", Kind: agent.ItemUserMessage, Text: "fix herdr", Status: agent.ItemDone})
+	a.upsertLocked(agent.Item{ID: "t1", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "bash", Kind: agent.ToolShell, Command: "ls"}})
+	a.upsertLocked(agent.Item{ID: "r1", Kind: agent.ItemReasoning, Text: "check config", Status: agent.ItemDone})
+	a.upsertLocked(agent.Item{ID: "t2", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "Read", Kind: agent.ToolRead, Path: "config.toml"}})
+	a.upsertLocked(agent.Item{ID: "a1", Kind: agent.ItemAssistantMessage, Text: "Root cause confirmed, updating config.", Status: agent.ItemDone})
+	a.upsertLocked(agent.Item{ID: "t3", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "bash", Kind: agent.ToolShell, Command: "herdr reload"}})
+	a.upsertLocked(agent.Item{ID: "a2", Kind: agent.ItemAssistantMessage, Text: "Done. Updated config.toml.", Status: agent.ItemDone})
+	a.turnUsage["u1"] = turnUsage{duration: 4*time.Minute + 15*time.Second, input: 1000, output: 200}
+
+	// Pure text turn (no tools) must NOT be wrapped in agent.turn-work
+	a.upsertLocked(agent.Item{ID: "u2", Kind: agent.ItemUserMessage, Text: "thanks", Status: agent.ItemDone})
+	a.upsertLocked(agent.Item{ID: "a3", Kind: agent.ItemAssistantMessage, Text: "You're welcome!", Status: agent.ItemDone})
+
+	nodes := a.mainRegion()
+	a.mu.Unlock()
+
+	// Expect u1, assistant1, u2, assistant2
+	if len(nodes) != 4 {
+		t.Fatalf("expected 4 top-level nodes, got %d", len(nodes))
+	}
+	col1 := nodes[1].(ui.Col)
+	if len(col1.Children) != 3 {
+		t.Fatalf("expected 3 children in turn1 (turn-work + final reply + usage), got %d", len(col1.Children))
+	}
+	work, ok := col1.Children[0].(ui.Section)
+	if !ok || work.Role != "agent.turn-work" || !work.Collapsed {
+		t.Fatalf("expected collapsed ui.Section(agent.turn-work), got %T role=%q collapsed=%v", col1.Children[0], work.Role, work.Collapsed)
+	}
+	if !strings.Contains(fmt.Sprint(work.Head), "Worked for 4m 15s") {
+		t.Fatalf("expected Worked for 4m 15s header, got %v", work.Head)
+	}
+	// Level 1 children inside work: step-group(t1,r1,t2), commentary(a1), step-group(t3)
+	if len(work.Children) != 3 {
+		t.Fatalf("expected 3 work children (group1, commentary, group2), got %d", len(work.Children))
+	}
+	if g1, ok := work.Children[0].(ui.Tool); !ok || g1.Role != "agent.step-group" || len(g1.Children) != 3 {
+		t.Fatalf("expected step-group with 3 items, got %T", work.Children[0])
+	}
+	if md, ok := work.Children[1].(ui.Md); !ok || !strings.Contains(md.Text, "Root cause confirmed") {
+		t.Fatalf("expected intermediate commentary ui.Md inside work, got %T", work.Children[1])
+	}
+	if g2, ok := work.Children[2].(ui.Tool); !ok || g2.Role != "agent.step-group" || len(g2.Children) != 1 {
+		t.Fatalf("expected second step-group with 1 item, got %T", work.Children[2])
+	}
+	// Final reply sits outside work section
+	if finalMd, ok := col1.Children[1].(ui.Md); !ok || !strings.Contains(finalMd.Text, "Done. Updated config.toml.") {
+		t.Fatalf("expected final reply outside work section, got %T", col1.Children[1])
+	}
+
+	// Turn 2 (pure text) has no work section
+	col2 := nodes[3].(ui.Col)
+	if len(col2.Children) != 1 {
+		t.Fatalf("expected 1 child in pure-text turn2, got %d", len(col2.Children))
+	}
+	if _, ok := col2.Children[0].(ui.Md); !ok {
+		t.Fatalf("expected direct ui.Md in pure-text turn2, got %T", col2.Children[0])
+	}
+
+	// Turn 3 (live running multi-step turn) starts expanded with Working… and auto-collapses when done
+	a.mu.Lock()
+	a.status = "running"
+	a.upsertLocked(agent.Item{ID: "u3", Kind: agent.ItemUserMessage, Text: "check status", Status: agent.ItemDone})
+	a.upsertLocked(agent.Item{ID: "t4", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "bash", Kind: agent.ToolShell, Command: "git status"}})
+	a.upsertLocked(agent.Item{ID: "a4", Kind: agent.ItemAssistantMessage, Text: "Checking diff next.", Status: agent.ItemDone})
+	a.upsertLocked(agent.Item{ID: "t5", Kind: agent.ItemToolCall, Status: agent.ItemRunning, Tool: &agent.ToolCall{Name: "bash", Kind: agent.ToolShell, Command: "git diff"}})
+	nodesLive := a.mainRegion()
+	a.mu.Unlock()
+
+	col3Live := nodesLive[5].(ui.Col)
+	workLive, ok := col3Live.Children[0].(ui.Section)
+	if !ok || workLive.Role != "agent.turn-work.live" || workLive.Collapsed || !strings.HasPrefix(workLive.Key, "work-live-") {
+		t.Fatalf("expected expanded live turn-work section, got %+v", workLive)
+	}
+	if !strings.Contains(fmt.Sprint(workLive.Head), "Working…") {
+		t.Fatalf("expected Working… header while running, got %v", workLive.Head)
+	}
+
+	// Finish turn 3
+	a.mu.Lock()
+	a.status = "idle"
+	a.upsertLocked(agent.Item{ID: "t5", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "bash", Kind: agent.ToolShell, Command: "git diff", Duration: 2 * time.Second}})
+	a.upsertLocked(agent.Item{ID: "a5", Kind: agent.ItemAssistantMessage, Text: "All clean.", Status: agent.ItemDone})
+	nodesDone := a.mainRegion()
+	a.mu.Unlock()
+
+	col3Done := nodesDone[5].(ui.Col)
+	workDone, ok := col3Done.Children[0].(ui.Section)
+	if !ok || workDone.Role != "agent.turn-work" || !workDone.Collapsed || !strings.HasPrefix(workDone.Key, "work-turn") {
+		t.Fatalf("expected collapsed done turn-work section with switched key, got %+v", workDone)
+	}
+	if !strings.Contains(fmt.Sprint(workDone.Head), "Worked for 2s") {
+		t.Fatalf("expected Worked for 2s fallback duration, got %v", workDone.Head)
+	}
+}

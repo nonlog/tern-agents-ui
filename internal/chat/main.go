@@ -487,7 +487,19 @@ const stylesheet = `
 .sf-card[data-role='agent.welcome'] > .sf-card-body { align-items: center; gap: 0; padding: 28px 16px 12px; }
 [data-role='agent.welcome.lockup'] { justify-content: center; align-items: center; gap: 14px !important; height: auto !important; }
 [data-role='agent.welcome.wordmark'] { font: 700 32px/1.15 var(--sans); letter-spacing: -0.02em; }
-/* Codex-style nested step group */
+/* Codex-style outer turn worklog ("Worked for …") and nested step group */
+[data-role^='agent.turn-work'] {
+	margin: 0 0 6px;
+}
+[data-role^='agent.turn-work']:not(.collapsed) > :is(.sf-section-body, .sf-sec-body) {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 6px 0 4px;
+}
+[data-role^='agent.turn-work'].collapsed > :is(.sf-section-body, .sf-sec-body) {
+	display: none !important;
+}
 .sf-tool[data-role='agent.step-group'] > .sf-tool-body {
 	padding: 4px 0 4px 14px !important;
 	margin-left: 6px;
