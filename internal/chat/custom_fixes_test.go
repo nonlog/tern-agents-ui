@@ -339,3 +339,37 @@ func TestCodexStyleThreeLevelTurnWork(t *testing.T) {
 		t.Fatalf("expected Worked for 2s fallback duration, got %v", workDone.Head)
 	}
 }
+
+func TestPiInstantModelsAndPerModelEffortReconcile(t *testing.T) {
+	models := readPiModels()
+	if len(models) == 0 {
+		t.Skip("~/.pi/agent/models.json not present")
+	}
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.mu.Lock()
+	a.models = models
+	a.model = "www/deepseek-v4.1-flash"
+	a.effort = agent.EffortMax
+	a.setModelLocked("www/gemini-4-hydrogen")
+	gotEffort := a.effort
+	levels := a.effortLevelsLocked()
+	a.mu.Unlock()
+
+	if slices.Contains(levels, "max") {
+		t.Fatalf("gemini-4-hydrogen must not allow max effort, got levels=%v", levels)
+	}
+	if gotEffort != agent.EffortHigh {
+		t.Fatalf("switching to gemini-4-hydrogen: got effort=%q, want high", gotEffort)
+	}
+
+	// Clamp test: model without max and without modelThinkingLevels entry
+	a.mu.Lock()
+	a.models = []agent.Model{{ID: "custom/capped", Efforts: []agent.Effort{agent.EffortLow, agent.EffortMedium, agent.EffortHigh}}}
+	a.effort = agent.EffortMax
+	a.setModelLocked("custom/capped")
+	clamped := a.effort
+	a.mu.Unlock()
+	if clamped != agent.EffortHigh {
+		t.Fatalf("clamping max onto high-capped model: got %q, want high", clamped)
+	}
+}

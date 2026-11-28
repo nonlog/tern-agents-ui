@@ -384,6 +384,11 @@ func (a *app) start(cfg agent.Config) {
 	if deferred {
 		a.deferred, a.status = &cfg, "ready"
 		if len(a.models) == 0 {
+			if _, isPi := a.backend.(piBackend); isPi {
+				a.models = readPiModels()
+			}
+		}
+		if len(a.models) == 0 {
 			a.fetchModelsLocked(gen, nil)
 		}
 		// Shown only: the agent applies its settings itself.
@@ -1010,9 +1015,21 @@ func (a *app) fetchModelsLocked(gen int, sess agent.Session) {
 
 // modelLocked is the current model's entry, if the list names it.
 func (a *app) modelLocked() (agent.Model, bool) {
+	return a.findModelLocked(a.model)
+}
+
+func (a *app) findModelLocked(target string) (agent.Model, bool) {
 	for _, m := range a.models {
-		if m.ID == a.model || (m.ResolvedID != "" && m.ResolvedID == a.model) {
+		if m.ID == target || (m.ResolvedID != "" && m.ResolvedID == target) {
 			return m, true
+		}
+	}
+	short := shortModel(target)
+	if short != "" {
+		for _, m := range a.models {
+			if shortModel(m.ID) == short || (m.ResolvedID != "" && shortModel(m.ResolvedID) == short) {
+				return m, true
+			}
 		}
 	}
 	return agent.Model{}, false

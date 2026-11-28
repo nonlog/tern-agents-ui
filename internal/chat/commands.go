@@ -464,6 +464,7 @@ func (a *app) setModelLocked(model string) {
 	sess, gen, err := a.liveSession()
 	if err != nil {
 		a.model, a.pending.model = model, model
+		a.reconcileEffortForModelLocked(model)
 		return
 	}
 	a.async("Model", func(ctx context.Context) error {
@@ -473,11 +474,68 @@ func (a *app) setModelLocked(model string) {
 		a.mu.Lock()
 		if gen == a.gen {
 			a.model = model
+			a.reconcileEffortForModelLocked(model)
 		}
 		a.mu.Unlock()
 		a.changed()
 		return nil
 	})
+}
+
+// reconcileEffortForModelLocked adjusts a.effort when switching models so a
+// per-model preferred thinking level (e.g. Pi's modelThinkingLevels) is applied
+// and unsupported levels (like max on a model that caps at high/xhigh) are clamped.
+func (a *app) reconcileEffortForModelLocked(model string) {
+	m, ok := a.findModelLocked(model)
+	var preferred agent.Effort
+	if _, isPi := a.backend.(piBackend); isPi {
+		preferred = piPreferredEffort(model)
+	}
+	target := a.effort
+	if preferred != "" && (!ok || len(m.Efforts) == 0 || slices.Contains(m.Efforts, preferred)) {
+		target = preferred
+	} else if ok && len(m.Efforts) > 0 && (target == "" || !slices.Contains(m.Efforts, target)) {
+		// Clamp to the highest supported effort if current exceeds what the model allows.
+		target = clampEffort(target, m.Efforts)
+	}
+	if target != "" && target != a.effort {
+		a.setEffortLocked(target)
+	}
+}
+
+func clampEffort(cur agent.Effort, allowed []agent.Effort) agent.Effort {
+	if len(allowed) == 0 {
+		return cur
+	}
+	rank := map[agent.Effort]int{
+		agent.EffortNone: 0, "off": 0,
+		agent.EffortMinimal: 1,
+		agent.EffortLow:     2,
+		agent.EffortMedium:  3,
+		agent.EffortHigh:    4,
+		agent.EffortXHigh:   5,
+		agent.EffortMax:     6,
+	}
+	curR, ok := rank[cur]
+	if !ok {
+		return allowed[len(allowed)-1]
+	}
+	best := allowed[0]
+	bestDist := 999
+	for _, e := range allowed {
+		r, ok := rank[e]
+		if !ok {
+			continue
+		}
+		d := curR - r
+		if d < 0 {
+			d = -d
+		}
+		if d < bestDist || (d == bestDist && r < curR) {
+			best, bestDist = e, d
+		}
+	}
+	return best
 }
 
 func (a *app) cmdEffort(arg string) {
