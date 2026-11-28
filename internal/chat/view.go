@@ -27,34 +27,18 @@ func (a *app) view() tern.View {
 func (a *app) mainRegion() tern.Nodes {
 	var nodes tern.Nodes
 	var turn []tern.Element
-	var reads []string       // consecutive finished reads, drawn as one row
-	var shells []string      // consecutive finished shell commands, drawn as one collapsible row
+	var steps []string       // consecutive tool calls in the same step, folded Codex-style
 	var mark ui.Mark         // while rewinding: pick from the chosen message, drop after it
 	var later []tern.Element // command cards run during a turn, drawn after it
 	turnKey, userID := "", ""
-	flushReads := func() {
-		switch len(reads) {
-		case 0:
-		case 1:
-			turn = append(turn, a.entries[reads[0]].node)
-		default:
-			turn = append(turn, a.readGroupNode(reads))
+	flushSteps := func() {
+		if len(steps) > 0 {
+			turn = append(turn, a.stepGroupNode(steps))
 		}
-		reads = nil
-	}
-	flushShells := func() {
-		switch len(shells) {
-		case 0:
-		case 1:
-			turn = append(turn, a.entries[shells[0]].node)
-		default:
-			turn = append(turn, a.shellGroupNode(shells))
-		}
-		shells = nil
+		steps = nil
 	}
 	flush := func() {
-		flushReads()
-		flushShells()
+		flushSteps()
 		if userID != "" {
 			if f, ok := a.turnFails[a.turnOf(userID)]; ok {
 				turn = append(turn, a.failureNode(f, userID))
@@ -118,18 +102,11 @@ func (a *app) mainRegion() tern.Nodes {
 		if turnKey == "" {
 			turnKey = "turn" + entryKey(id)
 		}
-		if isGroupableRead(e.item) {
-			flushShells()
-			reads = append(reads, id)
+		if isGroupableStep(e.item) {
+			steps = append(steps, id)
 			continue
 		}
-		if isGroupableShell(e.item) {
-			flushReads()
-			shells = append(shells, id)
-			continue
-		}
-		flushReads()
-		flushShells()
+		flushSteps()
 		turn = append(turn, e.node)
 	}
 	flush()
@@ -1529,4 +1506,189 @@ func welcomeLogoIcon(name string) string {
 		return "pi-mark"
 	}
 	return "app-" + strings.ToLower(name)
+}
+
+type stepCategory int
+
+const (
+	stepOther stepCategory = iota
+	stepSearch
+	stepRead
+	stepEdit
+	stepShell
+)
+
+func isGroupableStep(it agent.Item) bool {
+	if it.Kind != agent.ItemToolCall || it.Tool == nil {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(it.Tool.Name))
+	if name == "todowrite" || name == "todo_write" || name == "todo" || name == "update_plan" {
+		return false
+	}
+	return true
+}
+
+func classifyStep(tc *agent.ToolCall) stepCategory {
+	if tc == nil {
+		return stepOther
+	}
+	switch tc.Kind {
+	case agent.ToolSearch, agent.ToolWeb:
+		return stepSearch
+	case agent.ToolRead:
+		return stepRead
+	case agent.ToolEdit:
+		return stepEdit
+	case agent.ToolShell:
+		return stepShell
+	}
+	name := strings.ToLower(tc.Name)
+	switch {
+	case strings.Contains(name, "search") || strings.Contains(name, "grep") || strings.Contains(name, "glob") || strings.Contains(name, "find") || strings.Contains(name, "query") || strings.Contains(name, "lookup"):
+		return stepSearch
+	case strings.Contains(name, "read") || strings.Contains(name, "list") || strings.Contains(name, "stat") || strings.Contains(name, "view") || strings.Contains(name, "get") || strings.Contains(name, "fetch") || strings.Contains(name, "inspect") || strings.Contains(name, "check"):
+		return stepRead
+	case strings.Contains(name, "edit") || strings.Contains(name, "write") || strings.Contains(name, "patch") || strings.Contains(name, "create") || strings.Contains(name, "delete") || strings.Contains(name, "replace") || strings.Contains(name, "update"):
+		return stepEdit
+	case strings.Contains(name, "bash") || strings.Contains(name, "shell") || strings.Contains(name, "exec") || strings.Contains(name, "run") || strings.Contains(name, "cmd") || strings.Contains(name, "code"):
+		return stepShell
+	}
+	return stepOther
+}
+
+func (a *app) stepGroupNode(ids []string) tern.Element {
+	var sig strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&sig, "%s:%d,", id, a.entries[id].ver)
+	}
+	fmt.Fprint(&sig, a.expandAll)
+	if c, ok := a.shellGroups[ids[0]]; ok && c.sig == sig.String() {
+		return c.node
+	}
+	node := a.buildStepGroup(ids)
+	a.shellGroups[ids[0]] = cachedNode{sig: sig.String(), node: node}
+	return node
+}
+
+func (a *app) buildStepGroup(ids []string) tern.Element {
+	var kids []tern.Element
+	var took time.Duration
+	var nShell, nSearch, nRead, nEdit, nOther int
+	var hasRunning, hasError bool
+	var activeCat stepCategory = stepOther
+	hasActive := false
+
+	for _, id := range ids {
+		e := a.entries[id]
+		if e == nil {
+			continue
+		}
+		if e.node != nil {
+			kids = append(kids, e.node)
+		}
+		tc := e.item.Tool
+		if tc == nil {
+			continue
+		}
+		took += tc.Duration
+		cat := classifyStep(tc)
+		switch cat {
+		case stepShell:
+			nShell++
+		case stepSearch:
+			nSearch++
+		case stepRead:
+			nRead++
+		case stepEdit:
+			nEdit++
+		default:
+			nOther++
+		}
+		if e.item.Status == agent.ItemRunning {
+			hasRunning = true
+			activeCat = cat
+			hasActive = true
+		}
+		if tc.IsError || e.item.Status == agent.ItemFailed {
+			hasError = true
+		}
+	}
+
+	var title, target, iconName string
+	status := ui.Done
+	if hasRunning {
+		status = ui.Running
+		if !hasActive && len(ids) > 0 {
+			activeCat = classifyStep(a.entries[ids[len(ids)-1]].item.Tool)
+		}
+		switch activeCat {
+		case stepSearch:
+			title, iconName = "Searching…", "search"
+		case stepRead:
+			title, iconName = "Checking…", "read"
+		case stepEdit:
+			title, iconName = "Editing…", "edit"
+		case stepShell:
+			title, iconName = "Running…", "bash"
+		default:
+			title, iconName = "Working…", "plug"
+		}
+		if len(ids) > 1 {
+			target = plural(len(ids), "step")
+		}
+	} else {
+		if hasError {
+			status = runState(agent.ItemFailed, true)
+		}
+		var parts []string
+		if nShell > 0 {
+			parts = append(parts, plural(nShell, "command"))
+		}
+		if nSearch > 0 {
+			parts = append(parts, plural(nSearch, "search"))
+		}
+		if nRead > 0 {
+			parts = append(parts, plural(nRead, "read"))
+		}
+		if nEdit > 0 {
+			parts = append(parts, plural(nEdit, "edit"))
+		}
+		if nOther > 0 {
+			parts = append(parts, plural(nOther, "tool"))
+		}
+		switch {
+		case nSearch > 0 && nShell == 0 && nRead == 0 && nEdit == 0 && nOther == 0:
+			title, iconName = "Searched", "search"
+		case nRead > 0 && nShell == 0 && nSearch == 0 && nEdit == 0 && nOther == 0:
+			title, iconName = "Checked", "read"
+		case nEdit > 0 && nShell == 0 && nSearch == 0 && nRead == 0 && nOther == 0:
+			title, iconName = "Edited", "edit"
+		case nShell > 0 && nSearch == 0 && nRead == 0 && nEdit == 0 && nOther == 0:
+			title, iconName = "Ran", "bash"
+		case nShell == 0 && nEdit == 0:
+			title, iconName = "Checked", "search"
+		default:
+			title, iconName = "Ran", "bash"
+		}
+		target = strings.Join(parts, ", ")
+	}
+
+	collapsed := !a.expandAll
+	t := ui.Tool{
+		CommonWithoutTitle: ui.CommonWithoutTitle{Key: "steps" + entryKey(ids[0]), Role: "agent.step-group"},
+		Name:               iconName,
+		Title:              ui.T(title),
+		Target:             ui.T(target),
+		TargetKind:         ui.TargetText,
+		Status:             status,
+		Frame:              ui.FrameInline,
+		Collapsible:        true,
+		Collapsed:          &collapsed,
+		Children:           kids,
+	}
+	if !hasRunning && took > 0 {
+		t.Took = ms(float64(took.Milliseconds()))
+	}
+	return t
 }

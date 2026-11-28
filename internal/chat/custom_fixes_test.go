@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -199,4 +200,42 @@ func TestPickerDoneActionClosesMenu(t *testing.T) {
 	pk := a.pickerNode().(ui.Picker)
 	if fn := pk.OnAction["done"]; fn == nil { t.Fatalf("missing done action on picker") } else { fn(&tern.Action{}) }
 	if a.menu != nil { t.Fatalf("expected done action to close picker") }
+}
+
+func TestCodexStyleStepGrouping(t *testing.T) {
+	a := newApp(context.Background(), piBackend{}, agent.Config{}, nil)
+	a.mu.Lock()
+	a.upsertLocked(agent.Item{ID: "u1", Kind: agent.ItemUserMessage, Text: "check repo", Status: agent.ItemDone})
+	a.upsertLocked(agent.Item{ID: "t1", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "bash", Kind: agent.ToolShell, Command: "ls"}})
+	a.upsertLocked(agent.Item{ID: "t2", Kind: agent.ItemToolCall, Status: agent.ItemRunning, Tool: &agent.ToolCall{Name: "ctx_search", Kind: agent.ToolOther}})
+	nodes := a.mainRegion()
+	a.mu.Unlock()
+
+	if len(nodes) != 2 {
+		t.Fatalf("expected user + 1 assistant col, got %d", len(nodes))
+	}
+	col, ok := nodes[1].(ui.Col)
+	if !ok || len(col.Children) != 1 {
+		t.Fatalf("expected 1 collapsed step group in assistant col, got %T len=%d", nodes[1], len(col.Children))
+	}
+	grp, ok := col.Children[0].(ui.Tool)
+	if !ok || grp.Role != "agent.step-group" {
+		t.Fatalf("expected agent.step-group, got %T role=%q", col.Children[0], grp.Role)
+	}
+	if grp.Status != ui.Running || !strings.Contains(fmt.Sprint(grp.Title), "Searching") {
+		t.Fatalf("unexpected running group: status=%v title=%v", grp.Status, grp.Title)
+	}
+	if len(grp.Children) != 2 {
+		t.Fatalf("expected 2 nested tools inside group, got %d", len(grp.Children))
+	}
+
+	// Mark second tool done and verify summary settles to "Ran" / "1 command, 1 search"
+	a.mu.Lock()
+	a.upsertLocked(agent.Item{ID: "t2", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "ctx_search", Kind: agent.ToolOther}})
+	nodes2 := a.mainRegion()
+	a.mu.Unlock()
+	grp2 := nodes2[1].(ui.Col).Children[0].(ui.Tool)
+	if grp2.Status != ui.Done || !strings.Contains(fmt.Sprint(grp2.Title), "Ran") || !strings.Contains(fmt.Sprint(grp2.Target), "1 command, 1 search") {
+		t.Fatalf("unexpected finished group: status=%v title=%v target=%v", grp2.Status, grp2.Title, grp2.Target)
+	}
 }

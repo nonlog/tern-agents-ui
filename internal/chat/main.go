@@ -487,6 +487,15 @@ const stylesheet = `
 .sf-card[data-role='agent.welcome'] > .sf-card-body { align-items: center; gap: 0; padding: 28px 16px 12px; }
 [data-role='agent.welcome.lockup'] { justify-content: center; align-items: center; gap: 14px !important; height: auto !important; }
 [data-role='agent.welcome.wordmark'] { font: 700 32px/1.15 var(--sans); letter-spacing: -0.02em; }
+/* Codex-style nested step group */
+.sf-tool[data-role='agent.step-group'] > .sf-tool-body {
+	padding: 4px 0 4px 14px !important;
+	margin-left: 6px;
+	border-left: 1px solid color-mix(in srgb, var(--t1) 12%, transparent);
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
 /* Reasoning effort pill (custom role so Tern Mobile never strips omp.composer.effort) */
 .sf-row[data-role='agent.composer.effort'] {
 	display: inline-flex;
