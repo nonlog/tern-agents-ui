@@ -373,3 +373,111 @@ func TestPiInstantModelsAndPerModelEffortReconcile(t *testing.T) {
 		t.Fatalf("clamping max onto high-capped model: got %q, want high", clamped)
 	}
 }
+
+func TestResumePreservesSessionModelAcrossAgents(t *testing.T) {
+	// Pi/Codex/Claude: sessionConfigLocked(resume) must leave Model and Effort empty
+	for _, b := range []backend{Pi(), Codex(), Claude()} {
+		a := newApp(context.Background(), b, agent.Config{Cwd: "."}, nil)
+		a.mu.Lock()
+		a.model = "default-model"
+		a.effort = agent.EffortHigh
+		cfgNew := a.sessionConfigLocked("")
+		cfgResume := a.sessionConfigLocked("sess-123")
+		a.mu.Unlock()
+		if cfgNew.Model != "default-model" || cfgNew.Effort != agent.EffortHigh {
+			t.Fatalf("%s new session config lost defaults: %+v", b.Name(), cfgNew)
+		}
+		if cfgResume.Model != "" || cfgResume.Effort != "" || cfgResume.Resume != "sess-123" {
+			t.Fatalf("%s resume config must not override model/effort: %+v", b.Name(), cfgResume)
+		}
+	}
+
+	// Droid: sessionConfigForResumeLocked forwards SessionSummary.Model and Effort
+	ad := newApp(context.Background(), Droid(), agent.Config{Cwd: "."}, nil)
+	ad.mu.Lock()
+	ad.model = "default-droid-model"
+	ad.effort = agent.EffortLow
+	cfgDroid := ad.sessionConfigForResumeLocked(agent.SessionSummary{
+		ID:     "droid-sess-1",
+		Model:  "claude-opus-5-5",
+		Effort: agent.EffortMax,
+	})
+	ad.mu.Unlock()
+	if cfgDroid.Model != "claude-opus-5-5" || cfgDroid.Effort != agent.EffortMax {
+		t.Fatalf("Droid resume config = %+v, want model=claude-opus-5-5 effort=max", cfgDroid)
+	}
+
+	// setInfoLocked updates model and reconciles effort when info.Effort is empty
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.mu.Lock()
+	a.models = []agent.Model{{ID: "custom/capped", Efforts: []agent.Effort{agent.EffortLow, agent.EffortMedium, agent.EffortHigh}}}
+	a.model = "other/model"
+	a.effort = agent.EffortMax
+	a.setInfoLocked(agent.SessionInfo{ID: "s1", Model: "custom/capped"})
+	gotM, gotE := a.model, a.effort
+	a.mu.Unlock()
+	if gotM != "custom/capped" || gotE != agent.EffortHigh {
+		t.Fatalf("setInfoLocked reconcile: model=%q effort=%q, want custom/capped high", gotM, gotE)
+	}
+}
+
+func TestComposerBarUnifiedStylesheet(t *testing.T) {
+	for _, want := range []string{
+		".sf-row[data-role='omp.composer.bar']",
+		"[data-role='omp.composer.extras']",
+		"height: 28px !important;",
+		"font: 500 12px/1 var(--sans) !important;",
+	} {
+		if !strings.Contains(stylesheet, want) {
+			t.Fatalf("stylesheet missing %q", want)
+		}
+	}
+}
+
+func TestDeferredFirstMessageConsumesAttachments(t *testing.T) {
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.mu.Lock()
+	cfg := agent.Config{Cwd: "."}
+	a.deferred = &cfg
+	a.attachments = []attachment{{Path: "shot1.png", Image: true}, {Path: "shot2.png", Image: true}}
+	// Replace launchLocked's async start by checking state right after sendLocked
+	a.sendLocked("look at these", agent.DeliverQueue)
+	remaining := len(a.attachments)
+	standInAtts := len(a.sentAttachments["first-message"])
+	firstSend := a.firstSend
+	a.mu.Unlock()
+
+	if remaining != 0 {
+		t.Fatalf("deferred sendLocked left %d attachments in composer, want 0", remaining)
+	}
+	if standInAtts != 2 {
+		t.Fatalf("standIn first-message has %d attachments, want 2", standInAtts)
+	}
+	if firstSend == nil {
+		t.Fatal("expected firstSend callback to be registered")
+	}
+
+	// Simulate failed start -> attachments and text must be restored
+	a.mu.Lock()
+	a.firstSendLocked(false)
+	restoredAtts := len(a.attachments)
+	restoredText := a.composer.String()
+	_, stillStandIn := a.sentAttachments["first-message"]
+	a.mu.Unlock()
+	if restoredAtts != 2 || restoredText != "look at these" || stillStandIn {
+		t.Fatalf("failed deferred start restore wrong: atts=%d text=%q standIn=%v", restoredAtts, restoredText, stillStandIn)
+	}
+
+	// Simulate real user message arriving without ClientID -> transfers standIn attachments
+	a.mu.Lock()
+	a.entries["first-message"] = &entry{item: agent.Item{ID: "first-message", Kind: agent.ItemUserMessage, Text: "hi"}, ver: 1}
+	a.order = append(a.order, "first-message")
+	a.sentAttachments["first-message"] = []attachment{{Path: "shot1.png", Image: true}}
+	a.upsertLocked(agent.Item{ID: "real-u1", Kind: agent.ItemUserMessage, Status: agent.ItemDone, Text: "hi"})
+	gotTransferred := len(a.sentAttachments["real-u1"])
+	_, oldLeft := a.sentAttachments["first-message"]
+	a.mu.Unlock()
+	if gotTransferred != 1 || oldLeft {
+		t.Fatalf("upsertLocked attachment transfer failed: transferred=%d oldLeft=%v", gotTransferred, oldLeft)
+	}
+}

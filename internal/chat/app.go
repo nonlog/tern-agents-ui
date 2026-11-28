@@ -367,27 +367,29 @@ func (a *app) start(cfg agent.Config) {
 	a.status, a.err = "starting", ""
 	a.resetLocked()
 	cfg.Cwd = a.cwd
-	if cfg.Model == "" {
-		cfg.Model = a.model
+	if cfg.Resume == "" {
+		if cfg.Model == "" {
+			cfg.Model = a.model
+		}
+		if cfg.Effort == "" {
+			cfg.Effort = a.effort
+		}
 	}
 	if cfg.PermissionMode == "" {
 		cfg.PermissionMode = a.mode
 	}
-	if cfg.Effort == "" {
-		cfg.Effort = a.effort
-	}
 	cfg.Logger = a.logger
 	a.sent = cfg.Resume != "" // a new conversation is stored once a message is sent
+	if len(a.models) == 0 {
+		if _, isPi := a.backend.(piBackend); isPi {
+			a.models = readPiModels()
+		}
+	}
 	// A new conversation waits for its first message: starting the agent
 	// runs its start-up hooks and fills its context for nothing.
 	deferred := cfg.Resume == "" && !cfg.Fork
 	if deferred {
 		a.deferred, a.status = &cfg, "ready"
-		if len(a.models) == 0 {
-			if _, isPi := a.backend.(piBackend); isPi {
-				a.models = readPiModels()
-			}
-		}
 		if len(a.models) == 0 {
 			a.fetchModelsLocked(gen, nil)
 		}
@@ -815,6 +817,7 @@ func (a *app) setInfoLocked(info agent.SessionInfo) {
 	if info.ID != "" {
 		a.info.ID = info.ID
 	}
+	modelChanged := info.Model != "" && info.Model != a.model
 	if info.Model != "" {
 		a.model = info.Model
 	}
@@ -823,6 +826,9 @@ func (a *app) setInfoLocked(info agent.SessionInfo) {
 	}
 	if info.Effort != "" {
 		a.effort = info.Effort
+	}
+	if modelChanged && info.Effort == "" {
+		a.reconcileEffortForModelLocked(a.model)
 	}
 	if info.Title != "" {
 		a.info.Title = info.Title
@@ -862,6 +868,12 @@ func (a *app) dropRequestLocked(id string) {
 func (a *app) upsertLocked(it agent.Item) {
 	if it.Kind == agent.ItemUserMessage && !it.Synthetic && it.ID != "first-message" {
 		if _, hasStandIn := a.entries["first-message"]; hasStandIn {
+			if standInAtts := a.sentAttachments["first-message"]; len(standInAtts) > 0 {
+				if it.ClientID == "" || len(a.sentAttachments[it.ClientID]) == 0 {
+					a.sentAttachments[it.ID] = standInAtts
+				}
+				delete(a.sentAttachments, "first-message")
+			}
 			delete(a.entries, "first-message")
 			a.order = slices.DeleteFunc(a.order, func(id string) bool { return id == "first-message" })
 		}

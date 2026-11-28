@@ -192,10 +192,34 @@ func (a *app) cmdNew(string) { go a.start(a.sessionConfigLocked("")) }
 
 // sessionConfigLocked is the config for a new or resumed session: the
 // command line's, with the model, effort and mode chosen since.
+// When resuming a session, Model and Effort are left empty so the agent
+// restores the conversation's own recorded model and thinking level.
 func (a *app) sessionConfigLocked(resume string) agent.Config {
 	cfg := a.base
-	cfg.Model, cfg.Effort, cfg.PermissionMode, cfg.Resume = a.model, a.effort, a.mode, resume
+	cfg.PermissionMode, cfg.Resume = a.mode, resume
+	if resume != "" {
+		cfg.Model, cfg.Effort = "", ""
+	} else {
+		cfg.Model, cfg.Effort = a.model, a.effort
+	}
 	cfg.Title = "" // -title names the first conversation only
+	return cfg
+}
+
+// sessionConfigForResumeLocked builds the resume config from a SessionSummary.
+// Backends that restore model natively (Claude, Codex, Pi) keep Model/Effort
+// empty; Droid passes SessionSummary.Model/Effort through because its exec CLI
+// does not report the resumed session's model at Start().
+func (a *app) sessionConfigForResumeLocked(s agent.SessionSummary) agent.Config {
+	cfg := a.sessionConfigLocked(s.ID)
+	if _, isDroid := a.backend.(droidBackend); isDroid {
+		if s.Model != "" {
+			cfg.Model = s.Model
+		}
+		if s.Effort != "" {
+			cfg.Effort = s.Effort
+		}
+	}
 	return cfg
 }
 
@@ -238,9 +262,10 @@ func (a *app) cmdResume(arg string) {
 				fmt.Fprintf(&pv, "| Model | %s |\n", s.Model)
 			}
 			fmt.Fprintf(&pv, "| Session | `%s` |\n", id)
+			sum := s
 			items = append(items, choice{Label: label, Icon: "message", Current: id == a.info.ID,
 				Facts: map[string]any{"when": relTime(s.UpdatedAt)}, Preview: pv.String(), Run: func() {
-					go a.start(a.sessionConfigLocked(id))
+					go a.start(a.sessionConfigForResumeLocked(sum))
 				}})
 		}
 		ids := make([]string, len(sessions))
@@ -326,7 +351,7 @@ func (a *app) cmdContinue(string) {
 	a.listSessionsLocked(func(sessions []agent.SessionSummary) {
 		for _, s := range sessions {
 			if s.ID != current {
-				go a.start(a.sessionConfigLocked(s.ID))
+				go a.start(a.sessionConfigForResumeLocked(s))
 				return
 			}
 		}

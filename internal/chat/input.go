@@ -299,31 +299,49 @@ func (a *app) submitLocked(delivery agent.Delivery) {
 }
 
 func (a *app) sendLocked(text string, delivery agent.Delivery) {
+	atts := a.attachments
+	a.attachments = nil
 	if a.sess == nil && a.deferred != nil {
 		// The message shows while the agent starts.
 		const standIn = "first-message"
 		a.entries[standIn] = &entry{item: agent.Item{ID: standIn, Kind: agent.ItemUserMessage, Status: agent.ItemDone, Text: text}, ver: 1}
+		if len(atts) > 0 {
+			a.sentAttachments[standIn] = atts
+		}
 		a.order = append(a.order, standIn)
 		a.launchLocked(func(started bool) {
 			if !started {
 				delete(a.entries, standIn)
+				delete(a.sentAttachments, standIn)
 				a.order = slices.DeleteFunc(a.order, func(o string) bool { return o == standIn })
-				a.composer.set(text)
+				if len(a.composer.text) == 0 {
+					a.composer.set(text)
+				}
+				if len(a.attachments) == 0 && len(atts) > 0 {
+					a.attachments = atts
+				}
 				return
 			}
-			a.sendLocked(text, delivery)
+			a.sendPartsLocked(text, atts, delivery)
 		})
 		return
 	}
+	a.sendPartsLocked(text, atts, delivery)
+}
+
+func (a *app) sendPartsLocked(text string, atts []attachment, delivery agent.Delivery) {
 	sess, gen, err := a.liveSession()
 	if err != nil {
 		a.toastLocked("error", err.Error())
-		a.composer.set(text)
+		if len(a.composer.text) == 0 {
+			a.composer.set(text)
+		}
+		if len(a.attachments) == 0 && len(atts) > 0 {
+			a.attachments = atts
+		}
 		return
 	}
 	queue := a.running() && delivery == agent.DeliverQueue
-	atts := a.attachments
-	a.attachments = nil
 	parts := attachmentParts(atts)
 	if text != "" {
 		parts = append(messageParts(text, a.cwd), parts...)

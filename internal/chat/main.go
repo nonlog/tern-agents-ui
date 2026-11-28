@@ -112,6 +112,9 @@ func Main(b backend) {
 	if isTerminal() {
 		tty = &ttyOut{f: os.Stdout}
 		opts.Out, opts.MakeRaw = tty, rawTerminal
+		if in := newConsoleInput(os.Stdin); in != nil {
+			opts.In = in
+		}
 	}
 	s, err := tern.Connect(ctx, opts)
 	if errors.Is(err, tern.ErrUnsupported) {
@@ -537,6 +540,40 @@ const stylesheet = `
 .sf-row[data-role='agent.composer.effort'] > .sf-text { white-space: pre; }
 .sf-folded .sf-row[data-role='omp.composer.bar'] > [data-role='agent.composer.effort'] {
 	display: none;
+}
+/* Unified composer status bar alignment, height, and typography */
+.sf-row[data-role='omp.composer.bar'] {
+	align-items: center !important;
+}
+.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.model'],
+.sf-row[data-role='omp.composer.bar'] > [data-role='agent.composer.effort'],
+.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.extras'],
+.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.rate'],
+.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.usage'],
+.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.send'],
+.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.stop'] {
+	height: 28px !important;
+	min-height: 28px !important;
+	margin: 0 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	box-sizing: border-box !important;
+	font: 500 12px/1 var(--sans) !important;
+}
+.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.extras'] {
+	display: flex !important;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.sf-row[data-role='omp.composer.bar'] [data-role='omp.composer.extras'] > *,
+.sf-row[data-role='omp.composer.bar'] [data-role='omp.composer.extras'] .sf-seg,
+.sf-row[data-role='omp.composer.bar'] [data-role='omp.composer.extras'] .sf-text {
+	height: 28px !important;
+	margin: 0 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	font: 500 12px/1 var(--sans) !important;
+	line-height: 1 !important;
 }
 .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::before, .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::after { display: none !important; animation: none !important; }
 `
