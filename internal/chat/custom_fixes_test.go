@@ -207,6 +207,7 @@ func TestCodexStyleStepGrouping(t *testing.T) {
 	a.mu.Lock()
 	a.upsertLocked(agent.Item{ID: "u1", Kind: agent.ItemUserMessage, Text: "check repo", Status: agent.ItemDone})
 	a.upsertLocked(agent.Item{ID: "t1", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "bash", Kind: agent.ToolShell, Command: "ls"}})
+	a.upsertLocked(agent.Item{ID: "r1", Kind: agent.ItemReasoning, Text: "let me search next", Status: agent.ItemDone})
 	a.upsertLocked(agent.Item{ID: "t2", Kind: agent.ItemToolCall, Status: agent.ItemRunning, Tool: &agent.ToolCall{Name: "ctx_search", Kind: agent.ToolOther}})
 	nodes := a.mainRegion()
 	a.mu.Unlock()
@@ -216,7 +217,7 @@ func TestCodexStyleStepGrouping(t *testing.T) {
 	}
 	col, ok := nodes[1].(ui.Col)
 	if !ok || len(col.Children) != 1 {
-		t.Fatalf("expected 1 collapsed step group in assistant col, got %T len=%d", nodes[1], len(col.Children))
+		t.Fatalf("expected 1 collapsed step group even with interleaved Thought, got %T len=%d", nodes[1], len(col.Children))
 	}
 	grp, ok := col.Children[0].(ui.Tool)
 	if !ok || grp.Role != "agent.step-group" {
@@ -225,17 +226,17 @@ func TestCodexStyleStepGrouping(t *testing.T) {
 	if grp.Status != ui.Running || !strings.Contains(fmt.Sprint(grp.Title), "Searching") {
 		t.Fatalf("unexpected running group: status=%v title=%v", grp.Status, grp.Title)
 	}
-	if len(grp.Children) != 2 {
-		t.Fatalf("expected 2 nested tools inside group, got %d", len(grp.Children))
+	if len(grp.Children) != 3 {
+		t.Fatalf("expected 3 nested children (t1, Thought, t2) inside group, got %d", len(grp.Children))
 	}
 
-	// Mark second tool done and verify summary settles to "Ran" / "1 command, 1 search"
+	// Mark second tool done and verify summary sits directly in Title ("Ran 1 command, 1 search")
 	a.mu.Lock()
 	a.upsertLocked(agent.Item{ID: "t2", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "ctx_search", Kind: agent.ToolOther}})
 	nodes2 := a.mainRegion()
 	a.mu.Unlock()
 	grp2 := nodes2[1].(ui.Col).Children[0].(ui.Tool)
-	if grp2.Status != ui.Done || !strings.Contains(fmt.Sprint(grp2.Title), "Ran") || !strings.Contains(fmt.Sprint(grp2.Target), "1 command, 1 search") {
-		t.Fatalf("unexpected finished group: status=%v title=%v target=%v", grp2.Status, grp2.Title, grp2.Target)
+	if grp2.Status != ui.Done || !strings.Contains(fmt.Sprint(grp2.Title), "Ran 1 command, 1 search") {
+		t.Fatalf("unexpected finished group: status=%v title=%v", grp2.Status, grp2.Title)
 	}
 }

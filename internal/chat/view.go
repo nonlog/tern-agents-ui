@@ -32,8 +32,24 @@ func (a *app) mainRegion() tern.Nodes {
 	var later []tern.Element // command cards run during a turn, drawn after it
 	turnKey, userID := "", ""
 	flushSteps := func() {
-		if len(steps) > 0 {
+		if len(steps) == 0 {
+			return
+		}
+		hasTool := false
+		for _, sid := range steps {
+			if se := a.entries[sid]; se != nil && se.item.Kind == agent.ItemToolCall {
+				hasTool = true
+				break
+			}
+		}
+		if hasTool {
 			turn = append(turn, a.stepGroupNode(steps))
+		} else {
+			for _, sid := range steps {
+				if se := a.entries[sid]; se != nil && se.node != nil {
+					turn = append(turn, se.node)
+				}
+			}
 		}
 		steps = nil
 	}
@@ -1519,6 +1535,9 @@ const (
 )
 
 func isGroupableStep(it agent.Item) bool {
+	if it.Kind == agent.ItemReasoning {
+		return true
+	}
 	if it.Kind != agent.ItemToolCall || it.Tool == nil {
 		return false
 	}
@@ -1562,7 +1581,7 @@ func (a *app) stepGroupNode(ids []string) tern.Element {
 	for _, id := range ids {
 		fmt.Fprintf(&sig, "%s:%d,", id, a.entries[id].ver)
 	}
-	fmt.Fprint(&sig, a.expandAll)
+	fmt.Fprintf(&sig, "%v:%v", a.expandAll, a.showThinking)
 	if c, ok := a.shellGroups[ids[0]]; ok && c.sig == sig.String() {
 		return c.node
 	}
@@ -1574,10 +1593,11 @@ func (a *app) stepGroupNode(ids []string) tern.Element {
 func (a *app) buildStepGroup(ids []string) tern.Element {
 	var kids []tern.Element
 	var took time.Duration
-	var nShell, nSearch, nRead, nEdit, nOther int
+	var nShell, nSearch, nRead, nEdit, nOther, nTools int
 	var hasRunning, hasError bool
 	var activeCat stepCategory = stepOther
 	hasActive := false
+	var lastTool *agent.ToolCall
 
 	for _, id := range ids {
 		e := a.entries[id]
@@ -1587,10 +1607,18 @@ func (a *app) buildStepGroup(ids []string) tern.Element {
 		if e.node != nil {
 			kids = append(kids, e.node)
 		}
+		if e.item.Kind == agent.ItemReasoning {
+			if e.item.Status == agent.ItemRunning {
+				hasRunning = true
+			}
+			continue
+		}
 		tc := e.item.Tool
 		if tc == nil {
 			continue
 		}
+		nTools++
+		lastTool = tc
 		took += tc.Duration
 		cat := classifyStep(tc)
 		switch cat {
@@ -1619,8 +1647,8 @@ func (a *app) buildStepGroup(ids []string) tern.Element {
 	status := ui.Done
 	if hasRunning {
 		status = ui.Running
-		if !hasActive && len(ids) > 0 {
-			activeCat = classifyStep(a.entries[ids[len(ids)-1]].item.Tool)
+		if !hasActive && lastTool != nil {
+			activeCat = classifyStep(lastTool)
 		}
 		switch activeCat {
 		case stepSearch:
@@ -1634,8 +1662,8 @@ func (a *app) buildStepGroup(ids []string) tern.Element {
 		default:
 			title, iconName = "Working…", "plug"
 		}
-		if len(ids) > 1 {
-			target = plural(len(ids), "step")
+		if nTools > 1 {
+			title = fmt.Sprintf("%s (%s)", title, plural(nTools, "step"))
 		}
 	} else {
 		if hasError {
@@ -1657,24 +1685,29 @@ func (a *app) buildStepGroup(ids []string) tern.Element {
 		if nOther > 0 {
 			parts = append(parts, plural(nOther, "tool"))
 		}
+		var verb string
 		switch {
 		case nSearch > 0 && nShell == 0 && nRead == 0 && nEdit == 0 && nOther == 0:
-			title, iconName = "Searched", "search"
+			verb, iconName = "Searched", "search"
 		case nRead > 0 && nShell == 0 && nSearch == 0 && nEdit == 0 && nOther == 0:
-			title, iconName = "Checked", "read"
+			verb, iconName = "Checked", "read"
 		case nEdit > 0 && nShell == 0 && nSearch == 0 && nRead == 0 && nOther == 0:
-			title, iconName = "Edited", "edit"
+			verb, iconName = "Edited", "edit"
 		case nShell > 0 && nSearch == 0 && nRead == 0 && nEdit == 0 && nOther == 0:
-			title, iconName = "Ran", "bash"
+			verb, iconName = "Ran", "bash"
 		case nShell == 0 && nEdit == 0:
-			title, iconName = "Checked", "search"
+			verb, iconName = "Checked", "search"
 		default:
-			title, iconName = "Ran", "bash"
+			verb, iconName = "Ran", "bash"
 		}
-		target = strings.Join(parts, ", ")
+		if len(parts) > 0 {
+			title = verb + " " + strings.Join(parts, ", ")
+		} else {
+			title = verb
+		}
 	}
 
-	collapsed := !a.expandAll
+	collapsed := !a.expandAll && !a.showThinking
 	t := ui.Tool{
 		CommonWithoutTitle: ui.CommonWithoutTitle{Key: "steps" + entryKey(ids[0]), Role: "agent.step-group"},
 		Name:               iconName,
