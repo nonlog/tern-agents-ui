@@ -481,3 +481,20 @@ func TestDeferredFirstMessageConsumesAttachments(t *testing.T) {
 		t.Fatalf("upsertLocked attachment transfer failed: transferred=%d oldLeft=%v", gotTransferred, oldLeft)
 	}
 }
+
+func TestWindowsFileURLAndLinkPaths(t *testing.T) {
+	if got := fileURL(`D:\Programs\Scoop\persist\helium\User Data`); got != "file:///D:/Programs/Scoop/persist/helium/User%20Data" {
+		t.Fatalf("fileURL(User Data) = %q, want file:///D:/Programs/Scoop/persist/helium/User%%20Data", got)
+	}
+	if got := fileURL(`/tmp/foo`); got != "file:///tmp/foo" {
+		t.Fatalf("fileURL(/tmp/foo) = %q, want file:///tmp/foo", got)
+	}
+	dir := t.TempDir()
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: dir}, nil)
+	a.mu.Lock()
+	_, marks := a.linkPaths("Open `" + dir + "` now")
+	a.mu.Unlock()
+	if len(marks) != 1 || !strings.HasPrefix(marks[0].Href, "file:///") || strings.Contains(marks[0].Href, "%5C") {
+		t.Fatalf("expected valid file:/// URL without %%5C, got marks=%+v", marks)
+	}
+}

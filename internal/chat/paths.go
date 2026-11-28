@@ -19,7 +19,7 @@ import (
 
 var (
 	codeSpanRe = regexp.MustCompile("`([^`\n]+)`")
-	pathWordRe = regexp.MustCompile(`(?:^|[\s(])((?:~|\.{1,2})?/[^\s` + "`" + `()<>,;]+|[\w.-]+/[^\s` + "`" + `()<>,;]*|[\w-]+\.[A-Za-z0-9]{1,8})`)
+	pathWordRe = regexp.MustCompile(`(?:^|[\s(])((?:[A-Za-z]:[\\/]|(?:~|\.{1,2})?/)[^\s` + "`" + `()<>,;]+|[\w.-]+/[^\s` + "`" + `()<>,;]*|[\w-]+\.[A-Za-z0-9]{1,8})`)
 	positionRe = regexp.MustCompile(`(:\d+(:\d+)?(-\d+)?|#L\d+)$`)
 )
 
@@ -44,10 +44,14 @@ func (a *app) linkPaths(text string) (string, []ui.Span) {
 	// marks prefer the longest match.
 	mark := func(p string, prose bool) bool {
 		// A trailing slash would leave the span's name part empty.
-		if len(p) > 1 {
-			p = strings.TrimSuffix(p, "/")
+		if len(p) > 3 || (len(p) > 1 && p[1] != ':') {
+			p = strings.TrimRight(p, "/\\")
 		}
-		if p == "" || p == "/" || len(p) > 240 || strings.ContainsAny(p, " \t*?$") || (!prose && ternLinks(p)) {
+		invalidChars := " \t*?$"
+		if !prose && strings.ContainsAny(p, "/\\") {
+			invalidChars = "\t*?$"
+		}
+		if p == "" || p == "/" || len(p) > 240 || strings.ContainsAny(p, invalidChars) || (!prose && ternLinks(p)) {
 			return false
 		}
 		if seen[p] {
@@ -61,7 +65,7 @@ func (a *app) linkPaths(text string) (string, []ui.Span) {
 			return false
 		}
 		seen[p] = true
-		marks = append(marks, ui.Span{T: p, S: "path", Href: (&url.URL{Scheme: "file", Path: abs}).String()})
+		marks = append(marks, ui.Span{T: p, S: "path", Href: fileURL(abs)})
 		return true
 	}
 	lines := strings.Split(text, "\n")
@@ -81,8 +85,8 @@ func (a *app) linkPaths(text string) (string, []ui.Span) {
 		line = codeSpanRe.ReplaceAllStringFunc(line, func(span string) string {
 			// Unwrapped, _, * or ~ would read as emphasis; such a span stays code.
 			if p := strings.TrimSpace(span[1 : len(span)-1]); !strings.ContainsAny(p, "_*~") && mark(p, false) {
-				if len(p) > 1 {
-					p = strings.TrimSuffix(p, "/")
+				if len(p) > 3 || (len(p) > 1 && p[1] != ':') {
+					p = strings.TrimRight(p, "/\\")
 				}
 				return p
 			}
@@ -106,7 +110,10 @@ func (a *app) existingPath(p string) (string, bool) {
 	if v, ok := a.pathCache[p]; ok {
 		return v, true
 	}
-	abs := strings.TrimSuffix(p, "/")
+	abs := p
+	if len(abs) > 3 || (len(abs) > 1 && abs[1] != ':') {
+		abs = strings.TrimRight(abs, "/\\")
+	}
 	switch {
 	case strings.HasPrefix(abs, "~/"):
 		if home, err := os.UserHomeDir(); err == nil {
@@ -124,4 +131,14 @@ func (a *app) existingPath(p string) (string, bool) {
 	}
 	a.pathCache[p] = abs
 	return abs, true
+}
+
+// fileURL formats an absolute local path as a valid RFC 8089 file:// URL on
+// both Unix (file:///tmp/a) and Windows (file:///C:/Users/www/User%20Data).
+func fileURL(abs string) string {
+	slash := filepath.ToSlash(abs)
+	if len(slash) >= 2 && slash[1] == ':' && !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	return (&url.URL{Scheme: "file", Path: slash}).String()
 }
