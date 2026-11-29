@@ -644,6 +644,7 @@ const stylesheet = `
 }
 /* Clean sizing for cod-sparkle PNG icon inside reasoning effort chip */
 [data-role='agent.composer.effort'] [data-role='agent.composer.effort.icon'],
+[data-role='agent.composer.effort'] [data-role='agent.composer.effort.icon'] .sf-img-frame,
 [data-role='agent.composer.effort'] [data-role='agent.composer.effort.icon'] img {
 	width: 14px !important;
 	height: 14px !important;
@@ -653,6 +654,8 @@ const stylesheet = `
 	padding: 0 !important;
 	border: 0 !important;
 	border-radius: 0 !important;
+	box-shadow: none !important;
+	outline: none !important;
 	background: transparent !important;
 	display: block !important;
 	flex: none !important;
