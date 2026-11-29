@@ -911,9 +911,6 @@ func (a *app) dockRegion() tern.Nodes {
 	if w := a.workingNode(); w != nil {
 		dock = append(dock, w)
 	}
-	if sb := a.selectionBar(); sb != nil {
-		dock = append(dock, sb)
-	}
 	if a.rewind != nil {
 		dock = append(dock, a.rewindBar())
 	} else {
@@ -1863,61 +1860,4 @@ func (a *app) buildStepGroup(ids []string) tern.Element {
 		t.Took = ms(float64(took.Milliseconds()))
 	}
 	return t
-}
-
-// selectionBar renders an inline Copy / Quote toolbar right above the composer
-// whenever text is selected inside the agent chat surface.
-func (a *app) selectionBar() tern.Element {
-	if a.selectedText == "" || a.rewind != nil || a.menu != nil || a.prefs != nil {
-		return nil
-	}
-	preview := strings.Join(strings.Fields(a.selectedText), " ")
-	if r := []rune(preview); len(r) > 56 {
-		preview = string(r[:55]) + "…"
-	}
-	return ui.Row{
-		Common: ui.Common{Key: "selection-bar", Role: "agent.selection.bar"},
-		Align:  ui.AlignCenter,
-		Gap:    ui.GapXS,
-		Children: ui.Nodes(
-			ui.Text{Common: ui.Common{Key: "preview", Grow: 1}, Spans: []ui.Span{{T: "“" + preview + "”", S: "muted"}}},
-			button("copy", "Copy", "Copy selected text", func() {
-				a.locked(func() {
-					txt := a.selectedText
-					a.selectedText = ""
-					if a.tty != nil {
-						a.tty.copyOSC52(txt)
-					}
-					a.toastLocked("info", "Copied selection")
-				})
-			}),
-			button("quote", "Quote", "Quote selected text into composer", func() {
-				a.locked(func() {
-					txt := a.selectedText
-					a.selectedText = ""
-					a.quoteTextLocked(txt)
-				})
-			}),
-			button("dismiss", "×", "Dismiss", func() {
-				a.locked(func() { a.selectedText = "" })
-			}),
-		),
-	}
-}
-
-func (a *app) quoteTextLocked(text string) {
-	norm := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	lines := strings.Split(norm, "\n")
-	for i, l := range lines {
-		if l == "" {
-			lines[i] = ">"
-		} else {
-			lines[i] = "> " + l
-		}
-	}
-	quoted := strings.Join(lines, "\n") + "\n\n"
-	a.composer.insert(quoted)
-	if a.surface != nil {
-		_ = a.surface.Focus("dock.composer.input")
-	}
 }

@@ -38,7 +38,6 @@ type app struct {
 	branchAt        time.Time
 	openScripts     map[string]bool              // commands whose whole script is shown
 	fromTern        bool                         // the draft being submitted came from Tern, not the keyboard
-	selectedText    string                       // active transcript selection synced from Tern plugin for Copy/Quote bar
 	queuedTurns     map[string]*agent.Turn       // stand-ins for queued messages the agent announces only when they run
 	turnDiff        string                       // Codex: what the current or last turn changed
 	otherLimits     map[string][]agent.RateLimit // Codex: allowances besides the main one, by id

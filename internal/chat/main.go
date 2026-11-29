@@ -203,17 +203,6 @@ func Main(b backend) {
 		switch in := in.(type) {
 		case tern.Key:
 			return a.key(in)
-		case *tern.Action:
-			if in.ID == "agent.selection" {
-				a.mu.Lock()
-				if in.Act == "set" {
-					a.selectedText = strings.TrimSpace(in.Value)
-				} else if in.Act == "clear" {
-					a.selectedText = ""
-				}
-				a.mu.Unlock()
-				a.changed()
-			}
 		case *tern.Resize, *tern.Theme:
 			a.changed()
 		case *tern.ErrorEvent:
@@ -608,23 +597,6 @@ const stylesheet = `
 	margin: 0 !important;
 	vertical-align: middle !important;
 	transform: none !important;
-}
-/* In-chat selection toolbar (Copy / Quote) above the composer */
-.sf-row[data-role='agent.selection.bar'] {
-	display: flex !important;
-	align-items: center !important;
-	gap: 6px !important;
-	padding: 4px 10px !important;
-	margin: 0 0 6px !important;
-	border-radius: 10px !important;
-	background: color-mix(in srgb, var(--bg2, #1e1e24) 92%, var(--accent, #6ea8fe) 8%) !important;
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #6ea8fe) 35%, var(--l2)) !important;
-	font: 500 12px/1 var(--sans) !important;
-}
-.sf-row[data-role='agent.selection.bar'] > .sf-text {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::before, .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::after { display: none !important; animation: none !important; }
 `
