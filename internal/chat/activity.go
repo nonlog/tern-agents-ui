@@ -199,3 +199,13 @@ func (t *ttyOut) setTitle(title string) {
 	setConsoleTitle(clean)
 	_, _ = t.f.WriteString("]0;" + clean + "")
 }
+
+// copyOSC52 copies text to the terminal clipboard via OSC 52.
+func (t *ttyOut) copyOSC52(text string) {
+	if t == nil || text == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, _ = t.f.WriteString("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07")
+}

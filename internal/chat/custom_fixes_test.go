@@ -498,3 +498,22 @@ func TestWindowsFileURLAndLinkPaths(t *testing.T) {
 		t.Fatalf("expected valid file:/// URL without %%5C, got marks=%+v", marks)
 	}
 }
+
+func TestAgentChatSelectionBarAndQuote(t *testing.T) {
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.mu.Lock()
+	if a.selectionBar() != nil {
+		t.Fatal("selectionBar should be nil when selectedText is empty")
+	}
+	a.selectedText = "line 1\nline 2"
+	bar := a.selectionBar()
+	a.quoteTextLocked(a.selectedText)
+	got := a.composer.String()
+	a.mu.Unlock()
+	if bar == nil {
+		t.Fatal("expected selectionBar when selectedText is set")
+	}
+	if got != "> line 1\n> line 2\n\n" {
+		t.Fatalf("quoteTextLocked got %q", got)
+	}
+}
