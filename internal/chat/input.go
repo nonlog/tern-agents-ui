@@ -351,6 +351,14 @@ func (a *app) sendPartsLocked(text string, atts []attachment, delivery agent.Del
 	if len(atts) > 0 {
 		a.sentAttachments[in.ClientID] = atts
 	}
+	pendingID := ""
+	if !queue {
+		if _, hasFirst := a.entries["first-message"]; !hasFirst {
+			pendingID = "pending:" + in.ClientID
+			a.entries[pendingID] = &entry{item: agent.Item{ID: pendingID, Kind: agent.ItemUserMessage, Status: agent.ItemDone, Text: text, ClientID: in.ClientID}, ver: 1}
+			a.order = append(a.order, pendingID)
+		}
+	}
 	go func() {
 		turn, err := sess.Send(a.ctx, in)
 		a.mu.Lock()
@@ -360,6 +368,11 @@ func (a *app) sendPartsLocked(text string, atts []attachment, delivery agent.Del
 			return
 		}
 		if err != nil {
+			if pendingID != "" {
+				delete(a.entries, pendingID)
+				a.order = slices.DeleteFunc(a.order, func(o string) bool { return o == pendingID })
+			}
+			delete(a.sentAttachments, in.ClientID)
 			a.toastLocked("error", "Send failed: "+err.Error())
 			if len(a.composer.text) == 0 {
 				a.composer.set(text)

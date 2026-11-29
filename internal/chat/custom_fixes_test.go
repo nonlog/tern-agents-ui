@@ -545,3 +545,26 @@ func TestInitialStartConfigResumeClearsDefaultModel(t *testing.T) {
 		t.Fatalf("new session: got model=%q effort=%q", gotNew.Model, gotNew.Effort)
 	}
 }
+
+func TestOptimisticPendingUserMessageReplacesInPlace(t *testing.T) {
+	a := &app{
+		entries:         map[string]*entry{},
+		sentAttachments: map[string][]attachment{},
+		subOrder:        map[string][]string{},
+		thinking:        map[string]thinkSpan{},
+	}
+	// Simulate optimistic pending bubble added on Enter, followed by reasoning before backend echoes user item
+	a.entries["pending:cid-1"] = &entry{item: agent.Item{ID: "pending:cid-1", Kind: agent.ItemUserMessage, Status: agent.ItemDone, Text: "hello", ClientID: "cid-1"}, ver: 1}
+	a.order = append(a.order, "pending:cid-1")
+	a.upsertLocked(agent.Item{ID: "reason-1", Kind: agent.ItemReasoning, Status: agent.ItemRunning, Text: "thinking..."})
+
+	// Backend finally emits real ItemUserMessage (even without ClientID)
+	a.upsertLocked(agent.Item{ID: "user-1", Kind: agent.ItemUserMessage, Status: agent.ItemDone, Text: "hello"})
+
+	if _, stillPending := a.entries["pending:cid-1"]; stillPending {
+		t.Fatal("pending stand-in was not removed")
+	}
+	if len(a.order) != 2 || a.order[0] != "user-1" || a.order[1] != "reason-1" {
+		t.Fatalf("expected in-place replacement [user-1 reason-1], got %v", a.order)
+	}
+}

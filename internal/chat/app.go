@@ -867,16 +867,49 @@ func (a *app) dropRequestLocked(id string) {
 // upsertLocked records the latest state of it. Subagent items are kept for
 // their Agent call but not listed in the main order.
 func (a *app) upsertLocked(it agent.Item) {
-	if it.Kind == agent.ItemUserMessage && !it.Synthetic && it.ID != "first-message" {
-		if _, hasStandIn := a.entries["first-message"]; hasStandIn {
-			if standInAtts := a.sentAttachments["first-message"]; len(standInAtts) > 0 {
+	replaceIdx := -1
+	if it.Kind == agent.ItemUserMessage && !it.Synthetic && it.ID != "first-message" && !strings.HasPrefix(it.ID, "pending:") {
+		standInID := ""
+		if _, ok := a.entries["first-message"]; ok {
+			standInID = "first-message"
+		} else if it.ClientID != "" {
+			if _, ok := a.entries["pending:"+it.ClientID]; ok {
+				standInID = "pending:" + it.ClientID
+			}
+		}
+		if standInID == "" {
+			for _, id := range a.order {
+				if strings.HasPrefix(id, "pending:") {
+					standInID = id
+					break
+				}
+			}
+		}
+		if standInID != "" {
+			var standInClientID string
+			if se := a.entries[standInID]; se != nil {
+				standInClientID = se.item.ClientID
+			}
+			attKey := standInID
+			if len(a.sentAttachments[attKey]) == 0 && standInClientID != "" {
+				attKey = standInClientID
+			}
+			if standInAtts := a.sentAttachments[attKey]; len(standInAtts) > 0 {
 				if it.ClientID == "" || len(a.sentAttachments[it.ClientID]) == 0 {
 					a.sentAttachments[it.ID] = standInAtts
 				}
-				delete(a.sentAttachments, "first-message")
+				if attKey == standInID {
+					delete(a.sentAttachments, standInID)
+				}
 			}
-			delete(a.entries, "first-message")
-			a.order = slices.DeleteFunc(a.order, func(id string) bool { return id == "first-message" })
+			delete(a.entries, standInID)
+			if idx := slices.Index(a.order, standInID); idx >= 0 {
+				if _, already := a.entries[it.ID]; !already && it.SubagentID == "" {
+					replaceIdx = idx
+				} else {
+					a.order = slices.Delete(a.order, idx, idx+1)
+				}
+			}
 		}
 	}
 	e, ok := a.entries[it.ID]
@@ -884,7 +917,11 @@ func (a *app) upsertLocked(it agent.Item) {
 		e = &entry{}
 		a.entries[it.ID] = e
 		if it.SubagentID == "" {
-			a.order = append(a.order, it.ID)
+			if replaceIdx >= 0 && replaceIdx < len(a.order) {
+				a.order[replaceIdx] = it.ID
+			} else {
+				a.order = append(a.order, it.ID)
+			}
 		} else {
 			a.subOrder[it.SubagentID] = append(a.subOrder[it.SubagentID], it.ID)
 		}
