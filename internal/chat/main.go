@@ -541,6 +541,11 @@ const stylesheet = `
 .sf-folded .sf-row[data-role='omp.composer.bar'] > [data-role='agent.composer.effort'] {
 	display: none;
 }
+/* Keep inline code chips pure inline so copying text does not insert newlines around every chip */
+.sf-md code,
+.sf-md .sf-code {
+	display: inline !important;
+}
 /* Unified composer status bar alignment, height, and typography */
 .sf-row[data-role='omp.composer.bar'] {
 	align-items: center !important;
@@ -555,13 +560,11 @@ const stylesheet = `
 	height: 28px !important;
 	min-height: 28px !important;
 	margin: 0 !important;
-	display: inline-flex !important;
 	align-items: center !important;
 	box-sizing: border-box !important;
 	font: 500 12px/1 var(--sans) !important;
 }
 .sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.extras'] {
-	display: flex !important;
 	flex: 1 1 auto;
 	min-width: 0;
 }
@@ -573,7 +576,7 @@ const stylesheet = `
 	margin: 0 !important;
 	padding-top: 0 !important;
 	padding-bottom: 0 !important;
-	display: inline-flex !important;
+	display: inline-flex;
 	align-items: center !important;
 	gap: 5px !important;
 	font: 500 12px/1 var(--sans) !important;
@@ -581,7 +584,7 @@ const stylesheet = `
 }
 .sf-row[data-role='omp.composer.bar'] [data-role='omp.composer.extras'] .sf-text,
 .sf-row[data-role='omp.composer.bar'] [data-role='omp.composer.extras'] .sf-seg > span {
-	display: inline-flex !important;
+	display: inline-flex;
 	align-items: center !important;
 	line-height: 1 !important;
 	margin: 0 !important;
@@ -602,7 +605,7 @@ const stylesheet = `
 .sf-dock.sf-folded [data-role='agent.composer.effort'] {
 	display: none !important;
 }
-/* Mobile / narrow viewport: wrap composer bar cleanly onto 2 rows so model name stays readable and nothing overlaps */
+/* Mobile / narrow viewport: wrap extras onto row 2 without reordering so model stays readable and no duplicate crumb floats above */
 @media (max-width: 640px) {
 	.sf-row[data-role='omp.composer.bar'] {
 		flex-wrap: wrap !important;
@@ -610,7 +613,6 @@ const stylesheet = `
 		column-gap: 6px !important;
 	}
 	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.model'] {
-		order: 1;
 		flex: 0 1 auto !important;
 		max-width: calc(100% - 96px) !important;
 	}
@@ -620,24 +622,20 @@ const stylesheet = `
 		white-space: nowrap;
 	}
 	.sf-row[data-role='omp.composer.bar'] > [data-role='agent.composer.effort'] {
-		order: 2;
 		flex: none !important;
 	}
-	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.usage'],
-	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.rate'] {
-		order: 3;
-	}
-	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.send'],
-	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.stop'] {
-		order: 4;
-		margin-left: auto !important;
-	}
 	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.extras'] {
-		order: 5;
 		flex: 1 0 100% !important;
 		width: 100% !important;
 		overflow-x: auto !important;
 		scrollbar-width: none;
+	}
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.send'],
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.stop'] {
+		margin-left: auto !important;
+	}
+	.sf-col[data-role^='omp.editor'] > [data-role='omp.composer.crumb'] {
+		display: none !important;
 	}
 }
 .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::before, .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::after { display: none !important; animation: none !important; }

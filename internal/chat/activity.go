@@ -161,7 +161,7 @@ func ternAppName(cmd string) string {
 	case "tcodex":
 		return "codex"
 	case "tpi":
-		return "pi"
+		return "omp"
 	default:
 		return cmd
 	}

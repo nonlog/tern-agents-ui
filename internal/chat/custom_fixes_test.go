@@ -498,3 +498,27 @@ func TestWindowsFileURLAndLinkPaths(t *testing.T) {
 		t.Fatalf("expected valid file:/// URL without %%5C, got marks=%+v", marks)
 	}
 }
+
+func TestUpdateTopicRendersAsCommentary(t *testing.T) {
+	it := agent.Item{
+		ID:     "tc-topic-1",
+		Kind:   agent.ItemToolCall,
+		Status: agent.ItemDone,
+		Tool: &agent.ToolCall{
+			Name:  "update_topic",
+			Input: []byte(`{"title":"定位配置问题","summary":"已确认配置路径，下一步验证修复。"}`),
+		},
+	}
+	if isGroupableStep(it) {
+		t.Fatal("update_topic must not be grouped into collapsed tool steps")
+	}
+	a := &app{entries: map[string]*entry{}}
+	node := a.toolNode("k1", it, 0)
+	md, ok := node.(ui.Md)
+	if !ok {
+		t.Fatalf("want ui.Md commentary node, got %T", node)
+	}
+	if !strings.Contains(md.Text, "**定位配置问题**") || !strings.Contains(md.Text, "已确认配置路径") {
+		t.Fatalf("unexpected topic markdown: %q", md.Text)
+	}
+}

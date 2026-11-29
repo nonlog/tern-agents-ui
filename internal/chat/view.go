@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -625,8 +626,43 @@ func (a *app) locked(fn func()) {
 	a.changed()
 }
 
+func (a *app) topicNode(key string, it agent.Item) tern.Element {
+	var in struct {
+		Title   string `json:"title"`
+		Summary string `json:"summary"`
+	}
+	if it.Tool != nil {
+		_ = json.Unmarshal(it.Tool.Input, &in)
+	}
+	title := strings.TrimSpace(in.Title)
+	summary := strings.TrimSpace(in.Summary)
+	var text string
+	switch {
+	case title != "" && summary != "":
+		text = "**" + title + "**\n\n" + summary
+	case summary != "":
+		text = summary
+	case title != "":
+		text = "**" + title + "**"
+	default:
+		return nil
+	}
+	md := ui.Md{
+		Common: ui.Common{Key: key, Actions: &ui.Actions{Menu: []string{"copy"}}},
+		Text:   text,
+		Stream: it.Status == agent.ItemRunning,
+	}
+	if !md.Stream {
+		md.Text, md.Marks = a.linkPaths(text)
+	}
+	return md
+}
+
 func (a *app) toolNode(key string, it agent.Item, depth int) tern.Element {
 	c := it.Tool
+	if strings.EqualFold(strings.TrimSpace(c.Name), "update_topic") {
+		return a.topicNode(key, it)
+	}
 	if c.Kind == agent.ToolTodo {
 		return a.todoNode(key, it)
 	}
@@ -1071,7 +1107,7 @@ func (a *app) composerBar() tern.Element {
 	model.Children = append(model.Children, ui.Icon{Name: "chev"}) // the caret: it opens a menu
 	bar := []tern.Element{model}
 	if a.effort != "" || len(a.backend.Efforts()) > 0 {
-		bar = append(bar, chip("effort", "agent.composer.effort", "brain", firstNonEmpty(string(a.effort), "effort"), "Reasoning effort · click or /effort", func() { a.cmdEffort("") }))
+		bar = append(bar, chip("effort", "agent.composer.effort", "sparkle", firstNonEmpty(string(a.effort), "effort"), "Reasoning effort · click or /effort", func() { a.cmdEffort("") }))
 	}
 	bar = append(bar, a.extras())
 	for i, l := range a.rateLimitsLocked() {
@@ -1678,7 +1714,7 @@ func isGroupableStep(it agent.Item) bool {
 		return false
 	}
 	name := strings.ToLower(strings.TrimSpace(it.Tool.Name))
-	if name == "todowrite" || name == "todo_write" || name == "todo" || name == "update_plan" {
+	if name == "todowrite" || name == "todo_write" || name == "todo" || name == "update_plan" || name == "update_topic" {
 		return false
 	}
 	return true
