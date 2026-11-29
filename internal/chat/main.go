@@ -56,6 +56,15 @@ func Main(b backend) {
 	applyAgentFlags := b.Flags(flag.CommandLine)
 	demo := flag.String("demo", "", "show a sample screen without starting "+b.Name()+": welcome, complete, context, chat, running, permission, question, ask, plan, rewind, config, picker or queue")
 	flag.Parse()
+	modelExplicit, effortExplicit := false, false
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "model":
+			modelExplicit = true
+		case "effort":
+			effortExplicit = true
+		}
+	})
 
 	if err := checkFlags(b, *mode, *effort, *resume, *cont); err != nil {
 		fail(err)
@@ -122,11 +131,8 @@ func Main(b backend) {
 			fail(errors.New("-demo needs Tern"))
 		}
 		a := newApp(ctx, b, cfg, logger)
-		cfg.Resume = *resume
-		if *cont {
-			cfg.Resume = newestSession(ctx, a, dir)
-		}
-		plain(ctx, a, cfg, dir)
+		start := initialStartConfig(ctx, a, cfg, dir, *resume, *cont, modelExplicit, effortExplicit)
+		plain(ctx, a, start, dir)
 		return
 	}
 	if err != nil {
@@ -177,11 +183,7 @@ func Main(b backend) {
 		return
 	}
 	go a.contextLoop()
-	start := cfg
-	start.Resume = *resume
-	if *cont && start.Resume == "" {
-		start.Resume = newestSession(ctx, a, dir)
-	}
+	start := initialStartConfig(ctx, a, cfg, dir, *resume, *cont, modelExplicit, effortExplicit)
 	a.start(start)
 	if tty != nil {
 		go func() {
@@ -335,16 +337,49 @@ func resumeHint(id, dir string) string {
 }
 
 // newestSession is the most recent stored conversation in dir, or "".
-func newestSession(ctx context.Context, a *app, dir string) string {
+func newestSessionSummary(ctx context.Context, a *app, dir string) (agent.SessionSummary, bool) {
 	lister, ok := a.backend.Provider().(agent.SessionLister)
 	if !ok {
-		return ""
+		return agent.SessionSummary{}, false
 	}
 	sessions, err := lister.ListSessions(ctx, agent.ListSessionsOptions{Cwd: dir, Limit: 1})
 	if err != nil || len(sessions) == 0 {
-		return ""
+		return agent.SessionSummary{}, false
 	}
-	return sessions[0].ID
+	return sessions[0], true
+}
+
+// initialStartConfig prepares the first session config from CLI flags.
+// When resuming via -resume or -continue without explicit -model/-effort flags,
+// it clears the implicit default model/effort so the agent restores the
+// conversation's own recorded model and thinking level (and for Droid, forwards
+// the recorded SessionSummary model/effort).
+func initialStartConfig(ctx context.Context, a *app, cfg agent.Config, dir, resume string, cont, modelExplicit, effortExplicit bool) agent.Config {
+	start := cfg
+	start.Resume = resume
+	var sum agent.SessionSummary
+	var hasSum bool
+	if cont && start.Resume == "" {
+		sum, hasSum = newestSessionSummary(ctx, a, dir)
+		start.Resume = sum.ID
+	}
+	if start.Resume != "" {
+		if !modelExplicit {
+			start.Model = ""
+		}
+		if !effortExplicit {
+			start.Effort = ""
+		}
+		if _, isDroid := a.backend.(droidBackend); isDroid && hasSum {
+			if !modelExplicit && sum.Model != "" {
+				start.Model = sum.Model
+			}
+			if !effortExplicit && sum.Effort != "" {
+				start.Effort = sum.Effort
+			}
+		}
+	}
+	return start
 }
 
 func fail(err error) {

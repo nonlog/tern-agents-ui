@@ -522,3 +522,26 @@ func TestUpdateTopicRendersAsCommentary(t *testing.T) {
 		t.Fatalf("unexpected topic markdown: %q", md.Text)
 	}
 }
+
+func TestInitialStartConfigResumeClearsDefaultModel(t *testing.T) {
+	a := &app{backend: piBackend{}}
+	base := agent.Config{Model: "deepseek-v4.1-flash", Effort: agent.EffortMax}
+
+	// -resume without explicit -model/-effort must clear implicit defaults
+	got := initialStartConfig(context.Background(), a, base, "", "sess-123", false, false, false)
+	if got.Resume != "sess-123" || got.Model != "" || got.Effort != "" {
+		t.Fatalf("resume without explicit flags: got resume=%q model=%q effort=%q, want sess-123 / empty / empty", got.Resume, got.Model, got.Effort)
+	}
+
+	// -resume WITH explicit -model/-effort must preserve user-requested overrides
+	gotExplicit := initialStartConfig(context.Background(), a, base, "", "sess-123", false, true, true)
+	if gotExplicit.Model != "deepseek-v4.1-flash" || gotExplicit.Effort != agent.EffortMax {
+		t.Fatalf("resume with explicit flags: got model=%q effort=%q", gotExplicit.Model, gotExplicit.Effort)
+	}
+
+	// New session (no resume) keeps default model/effort
+	gotNew := initialStartConfig(context.Background(), a, base, "", "", false, false, false)
+	if gotNew.Model != "deepseek-v4.1-flash" || gotNew.Effort != agent.EffortMax {
+		t.Fatalf("new session: got model=%q effort=%q", gotNew.Model, gotNew.Effort)
+	}
+}
