@@ -281,13 +281,6 @@ func usageFooter(u turnUsage) tern.Element {
 	n := u.input + u.output
 	parts = append(parts, compact(n)+" tok")
 	long = append(long, fmt.Sprintf("%d tokens (%d in · %d out)", n, u.input, u.output))
-	if u.cost > 0 {
-		c := fmt.Sprintf("$%.2f", u.cost)
-		if u.cost < 0.005 {
-			c = "<$0.01"
-		}
-		parts, long = append(parts, c), append(long, c)
-	}
 	text := strings.Join(parts, " · ") + " this turn"
 	if u.stopped != "" {
 		text += " · " + u.stopped
@@ -793,7 +786,6 @@ func (a *app) agentNode(key string, it agent.Item, task agent.Task, depth int) t
 	}
 	stats := &ui.AgentStats{Tools: task.ToolUses}
 	if task.Usage != nil {
-		stats.Cost = task.Usage.CostUSD
 		if task.Usage.TotalTokens > 0 {
 			stats.Tokens = ms(float64(task.Usage.TotalTokens))
 		}
@@ -1189,10 +1181,6 @@ func (a *app) composerBar() tern.Element {
 		}
 		bar = append(bar, ui.Text{Common: ui.Common{Key: fmt.Sprint("rate", i), Role: "omp.composer.rate",
 			Tone: tone, Title: limitName(l.Name) + " limit" + resetsIn(l.ResetsAt)}, Spans: []ui.Span{{T: fmt.Sprintf("%s %.0f%%", limitName(l.Name), l.UsedPercent), S: string(tone)}}})
-	}
-	if a.costUSD > 0 {
-		bar = append(bar, ui.Text{Common: ui.Common{Key: "usage", Role: "omp.composer.usage", Title: "Cost of this conversation"},
-			Spans: []ui.Span{{T: fmt.Sprintf("$%.2f", a.costUSD), S: "muted"}}})
 	}
 	if a.running() {
 		if strings.TrimSpace(a.composer.String()) != "" || len(a.attachments) > 0 {
