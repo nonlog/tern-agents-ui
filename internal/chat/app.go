@@ -88,6 +88,7 @@ type app struct {
 	model         string
 	mode          agent.PermissionMode
 	effort        agent.Effort
+	effortIconBlob string
 	costUSD       float64
 	contextTokens int64
 	contextWindow int64
