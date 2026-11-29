@@ -696,5 +696,20 @@ const stylesheet = `
 	flex: none !important;
 	object-fit: contain !important;
 }
+/* Rounded-square icon tiles in / command autocomplete list */
+[data-role='omp.autocomplete'] .sf-item > .sf-icon {
+	width: 26px !important;
+	height: 26px !important;
+	border-radius: 7px !important;
+	background: var(--l1) !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	flex: none !important;
+}
+[data-role='omp.autocomplete'] .sf-item > .sf-icon .ico {
+	width: 14px !important;
+	height: 14px !important;
+}
 .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::before, .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::after { display: none !important; animation: none !important; }
 `

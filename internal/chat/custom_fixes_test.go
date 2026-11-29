@@ -568,3 +568,47 @@ func TestOptimisticPendingUserMessageReplacesInPlace(t *testing.T) {
 		t.Fatalf("expected in-place replacement [user-1 reason-1], got %v", a.order)
 	}
 }
+
+func TestCommandIconsAndModelPickerEffortStrip(t *testing.T) {
+	if got := commandIcon("/mcp"); got != ui.IconPlug {
+		t.Fatalf("commandIcon(/mcp) = %q, want %q", got, ui.IconPlug)
+	}
+	if got := commandIcon("/mode"); got != ui.IconShield {
+		t.Fatalf("commandIcon(/mode) = %q, want %q", got, ui.IconShield)
+	}
+	if got := commandIcon("/skill:debug"); got != ui.IconLightbulb {
+		t.Fatalf("commandIcon(/skill:debug) = %q, want %q", got, ui.IconLightbulb)
+	}
+	if got := commandIcon("/resume"); got != ui.IconHistory {
+		t.Fatalf("commandIcon(/resume) = %q, want %q", got, ui.IconHistory)
+	}
+
+	a := &app{
+		backend: piBackend{},
+		model:   "www/gemini-4-hydrogen",
+		effort:  agent.EffortHigh,
+		models: []agent.Model{
+			{ID: "www/gemini-4-hydrogen", DisplayName: "gemini-4-hydrogen", ContextWindow: 500000, Efforts: []agent.Effort{agent.EffortLow, agent.EffortHigh, agent.EffortMax}},
+		},
+	}
+	a.cmdModel("")
+	if a.menu == nil {
+		t.Fatal("expected model picker menu to open")
+	}
+	node := a.pickerNode()
+	p, ok := node.(ui.Picker)
+	if !ok {
+		t.Fatalf("expected ui.Picker, got %T", node)
+	}
+	if p.Strip == nil || len(p.Strip.Items) != 3 {
+		t.Fatalf("expected 3 effort strip chips in model picker, got %+v", p.Strip)
+	}
+	if p.Strip.Selected != "high" {
+		t.Fatalf("expected selected effort chip 'high', got %q", p.Strip.Selected)
+	}
+	// Simulate clicking 'max' strip chip
+	a.menu.onStrip("max")
+	if a.effort != agent.EffortMax {
+		t.Fatalf("expected effort to switch to max, got %q", a.effort)
+	}
+}

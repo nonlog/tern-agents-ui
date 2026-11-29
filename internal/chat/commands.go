@@ -456,9 +456,19 @@ func (a *app) cmdModel(arg string) {
 		}
 	}
 	var items []choice
+	var itemModels []agent.Model
 	for _, m := range a.models {
 		id := m.ID
-		c := choice{Label: shortModel(firstNonEmpty(m.DisplayName, m.ID)), Detail: m.Description, Icon: modelBrandIcon(firstNonEmpty(m.ID, m.DisplayName)),
+		detail := m.Description
+		if m.ContextWindow > 0 {
+			ctxTag := compact(m.ContextWindow)
+			if detail == "" {
+				detail = ctxTag
+			} else if !strings.Contains(strings.ToLower(detail), strings.ToLower(ctxTag)) {
+				detail = ctxTag + " · " + detail
+			}
+		}
+		c := choice{Label: shortModel(firstNonEmpty(m.DisplayName, m.ID)), Detail: detail, Icon: modelBrandIcon(firstNonEmpty(m.ID, m.DisplayName)),
 			Current: m.ID == a.model || (m.ResolvedID != "" && m.ResolvedID == a.model), Run: func() { a.setModelLocked(id) }}
 		if strings.Contains(strings.ToLower(m.ID+" "+m.DisplayName), "muse") { c.Tag = "muse" }
 		if len(m.Efforts) > 0 {
@@ -471,10 +481,12 @@ func (a *app) cmdModel(arg string) {
 			c.Badges = append(c.Badges, "default")
 		}
 		items = append(items, c)
+		itemModels = append(itemModels, m)
 	}
 	if _, isClaude := a.backend.(claudeBackend); len(items) == 0 && isClaude {
 		for _, id := range []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1"} {
 			items = append(items, choice{Label: id, Icon: modelBrandIcon(id), Current: id == a.model, Run: func() { a.setModelLocked(id) }})
+			itemModels = append(itemModels, agent.Model{ID: id})
 		}
 	}
 	if len(items) == 0 {
@@ -482,7 +494,31 @@ func (a *app) cmdModel(arg string) {
 		a.toastLocked("info", "The model list is still loading; try again in a moment, or /model <id>")
 		return
 	}
-	a.openPickerLocked(&menu{title: "Model", subtitle: "for this conversation", noun: "models", icon: "cpu", items: items})
+	m := &menu{title: "Model", subtitle: "for this conversation", noun: "models", icon: "cpu", items: items}
+	if len(a.backend.Efforts()) > 0 {
+		m.stripLabel = "Thinking"
+		m.stripItems = func(selectedItem int) ([]ui.StripChip, string) {
+			levels := a.backend.Efforts()
+			if selectedItem >= 0 && selectedItem < len(itemModels) && len(itemModels[selectedItem].Efforts) > 0 {
+				levels = itemModels[selectedItem].Efforts
+			}
+			chips := make([]ui.StripChip, 0, len(levels))
+			active := ""
+			for _, lv := range levels {
+				id := string(lv)
+				on := lv == a.effort
+				if on {
+					active = id
+				}
+				chips = append(chips, ui.StripChip{ID: id, Label: ui.T(id), On: on})
+			}
+			return chips, active
+		}
+		m.onStrip = func(id string) {
+			a.setEffortLocked(agent.Effort(id))
+		}
+	}
+	a.openPickerLocked(m)
 }
 
 func (a *app) setModelLocked(model string) {

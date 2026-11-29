@@ -24,9 +24,12 @@ type menu struct {
 	sel      int // index into visible()
 	filter   string
 	preview  bool
-	actions  []menuAction // more than choosing, on the selected row
-	armed    string       // the confirming action and row, pressed once
-	armedAt  time.Time    // when; the second press must follow soon
+	actions    []menuAction // more than choosing, on the selected row
+	armed      string       // the confirming action and row, pressed once
+	armedAt    time.Time    // when; the second press must follow soon
+	stripLabel string
+	stripItems func(selectedItem int) ([]ui.StripChip, string)
+	onStrip    func(id string)
 }
 
 // confirmWindow is how long a destructive action waits for its second press.
@@ -118,6 +121,27 @@ func (a *app) menuKey(k tern.Key) {
 		m.sel = 0
 	case k.Is("end"):
 		m.sel = max(len(vis)-1, 0)
+	case (k.Is("left") || k.Is("right") || k.Is("shift+tab")) && m.stripItems != nil && m.onStrip != nil:
+		selItem := -1
+		if m.sel < len(vis) {
+			selItem = vis[m.sel]
+		}
+		chips, cur := m.stripItems(selItem)
+		if len(chips) > 0 {
+			idx := 0
+			for i, ch := range chips {
+				if ch.ID == cur || ch.On {
+					idx = i
+					break
+				}
+			}
+			if k.Is("left") {
+				idx = (idx - 1 + len(chips)) % len(chips)
+			} else {
+				idx = (idx + 1) % len(chips)
+			}
+			m.onStrip(chips[idx].ID)
+		}
 	case k.Is("enter"):
 		if m.sel < len(vis) {
 			a.pickLocked(vis[m.sel])
@@ -269,6 +293,34 @@ func (a *app) pickerNode() tern.Element {
 		Items: items, Order: order, Selected: sel, Current: current, Hits: hits, Columns: m.columns,
 		Actions:  a.pickerActions(m),
 		Children: preview,
+	}
+	if m.stripItems != nil {
+		selItem := -1
+		if len(vis) > 0 {
+			selItem = vis[m.sel]
+		}
+		if chips, active := m.stripItems(selItem); len(chips) > 0 {
+			p.Strip = &ui.Strip{Label: ui.T(m.stripLabel), Items: chips, Selected: active}
+			if m.onStrip != nil {
+				p.OnAction["strip"] = func(ev *tern.Action) {
+					a.locked(func() {
+						if a.menu == m && ev.Value != "" {
+							m.onStrip(ev.Value)
+						}
+					})
+				}
+				for _, ch := range chips {
+					id := ch.ID
+					p.OnAction[id] = func(*tern.Action) {
+						a.locked(func() {
+							if a.menu == m {
+								m.onStrip(id)
+							}
+						})
+					}
+				}
+			}
+		}
 	}
 	for _, act := range m.actions {
 		p.OnAction[act.id] = func(*tern.Action) {

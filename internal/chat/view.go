@@ -987,18 +987,77 @@ func (a *app) planNode() tern.Element {
 
 // completionNode is the suggestion popover under the composer's caret, in
 // the shape Tern's chat skin draws for its own agent's autocomplete.
-func (a *app) completionNode() tern.Element {
-	// A command's label starts with "/", so only files get an icon.
-	icon := ui.IconName("")
-	if a.complete.kind == "file" {
-		icon = "file"
+func commandIcon(label string) ui.IconName {
+	name := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(label), "/"))
+	if strings.HasPrefix(name, "skill:") || name == "skills" || name == "skill" {
+		return ui.IconLightbulb
 	}
+	switch name {
+	case "mcp":
+		return ui.IconPlug
+	case "mode", "permissions", "security", "sandbox":
+		return ui.IconShield
+	case "model", "effort", "thinking", "settings", "config":
+		return ui.IconSliders
+	case "setup", "login", "logout", "auth", "account":
+		return ui.IconGear
+	case "plan", "plan-review", "todo", "tasks", "goal":
+		return ui.IconList
+	case "resume", "continue", "history", "rewind", "undo":
+		return ui.IconHistory
+	case "fork", "branch":
+		return ui.IconBranch
+	case "new", "clear", "reset", "compact":
+		return ui.IconTrash
+	case "folder", "cwd", "cd", "add-dir", "dir":
+		return ui.IconFolder
+	case "diff", "review":
+		return ui.IconDiff
+	case "export", "copy", "share":
+		return ui.IconShare
+	case "context", "usage", "cost", "status", "stats", "limits":
+		return ui.IconGauge
+	case "help", "commands":
+		return ui.IconHelp
+	case "rename", "title":
+		return ui.IconPen
+	case "quit", "exit":
+		return ui.IconLogOut
+	case "vibe", "voice":
+		return ui.IconWave
+	default:
+		return ui.IconTerminal
+	}
+}
+
+func (a *app) commandStateHintLocked(label string) string {
+	name := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(label), "/"))
+	switch name {
+	case "model":
+		return shortModel(a.model)
+	case "effort":
+		return string(a.effort)
+	case "mode":
+		return a.modeLabel(a.mode)
+	default:
+		return ""
+	}
+}
+
+func (a *app) completionNode() tern.Element {
 	var items []tern.Element
 	for i, s := range a.complete.items {
 		label, hint := s.Label, ""
-		if a.complete.kind == "command" {
+		icon := ui.IconName("")
+		if a.complete.kind == "file" {
+			icon = ui.IconFile
+		} else if a.complete.kind == "command" {
 			if name, args, ok := strings.Cut(s.Label, " "); ok {
 				label, hint = name, args
+			}
+			icon = commandIcon(label)
+			if hint == "" {
+				hint = a.commandStateHintLocked(label)
 			}
 		}
 		items = append(items, ui.Item{Common: ui.Common{Key: fmt.Sprint("s", i)}, Icon: icon,
