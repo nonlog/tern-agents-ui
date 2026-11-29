@@ -598,5 +598,47 @@ const stylesheet = `
 	vertical-align: middle !important;
 	transform: none !important;
 }
+.sf-folded .sf-row[data-role='omp.composer.bar'] > [data-role='agent.composer.effort'],
+.sf-dock.sf-folded [data-role='agent.composer.effort'] {
+	display: none !important;
+}
+/* Mobile / narrow viewport: wrap composer bar cleanly onto 2 rows so model name stays readable and nothing overlaps */
+@media (max-width: 640px) {
+	.sf-row[data-role='omp.composer.bar'] {
+		flex-wrap: wrap !important;
+		row-gap: 6px !important;
+		column-gap: 6px !important;
+	}
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.model'] {
+		order: 1;
+		flex: 0 1 auto !important;
+		max-width: calc(100% - 96px) !important;
+	}
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.model'] > .sf-text {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sf-row[data-role='omp.composer.bar'] > [data-role='agent.composer.effort'] {
+		order: 2;
+		flex: none !important;
+	}
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.usage'],
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.rate'] {
+		order: 3;
+	}
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.send'],
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.stop'] {
+		order: 4;
+		margin-left: auto !important;
+	}
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.extras'] {
+		order: 5;
+		flex: 1 0 100% !important;
+		width: 100% !important;
+		overflow-x: auto !important;
+		scrollbar-width: none;
+	}
+}
 .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::before, .sf-col:not([data-role]):has(> [data-role^='omp.editor'])::after { display: none !important; animation: none !important; }
 `
