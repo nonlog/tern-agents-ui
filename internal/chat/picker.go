@@ -24,12 +24,18 @@ type menu struct {
 	sel      int // index into visible()
 	filter   string
 	preview  bool
-	actions    []menuAction // more than choosing, on the selected row
-	armed      string       // the confirming action and row, pressed once
-	armedAt    time.Time    // when; the second press must follow soon
-	stripLabel string
-	stripItems func(selectedItem int) ([]ui.StripChip, string)
-	onStrip    func(id string)
+	actions      []menuAction // more than choosing, on the selected row
+	armed        string       // the confirming action and row, pressed once
+	armedAt      time.Time    // when; the second press must follow soon
+	confirmText  string
+	confirmAct   string
+	confirmLabel string
+	scopes       []ui.Scope
+	scope        string
+	onScope      func(id string)
+	stripLabel   string
+	stripItems   func(selectedItem int) ([]ui.StripChip, string)
+	onStrip      func(id string)
 }
 
 // confirmWindow is how long a destructive action waits for its second press.
@@ -40,6 +46,7 @@ const confirmWindow = 5 * time.Second
 type menuAction struct {
 	id, label, key string
 	confirm        bool
+	danger         bool
 	run            func(item int)
 }
 
@@ -52,10 +59,12 @@ func (a *app) actLocked(m *menu, act menuAction) {
 	i := vis[m.sel]
 	if armed := fmt.Sprint(act.id, "#", i); act.confirm && (m.armed != armed || time.Since(m.armedAt) > confirmWindow) {
 		m.armed, m.armedAt = armed, time.Now()
-		a.toastLocked("warning", fmt.Sprintf("Press %s again to %s “%s”", act.key, strings.ToLower(act.label), m.items[i].Label))
+		m.confirmText = fmt.Sprintf("%s “%s”?", act.label, m.items[i].Label)
+		m.confirmAct = act.id
+		m.confirmLabel = act.label
 		return
 	}
-	m.armed = ""
+	m.armed, m.confirmText, m.confirmAct, m.confirmLabel = "", "", "", ""
 	act.run(i)
 }
 
@@ -63,7 +72,10 @@ func (m *menu) visible() []int {
 	var idx []int
 	f := strings.ToLower(strings.TrimSpace(m.filter))
 	for i, c := range m.items {
-		if f == "" || strings.Contains(strings.ToLower(c.Label+" "+c.Detail), f) {
+		if m.scope != "" && m.scope != "all" && c.Scope != "" && c.Scope != m.scope {
+			continue
+		}
+		if f == "" || strings.Contains(strings.ToLower(c.Label+" "+c.Detail+" "+c.Scope), f) {
 			idx = append(idx, i)
 		}
 	}
@@ -107,7 +119,13 @@ func (a *app) menuKey(k tern.Key) {
 	m := a.menu
 	vis := m.visible()
 	switch {
-	case k.Is("escape"), k.Is("ctrl+c"):
+	case k.Is("escape"):
+		if m.armed != "" {
+			m.armed, m.confirmText, m.confirmAct, m.confirmLabel = "", "", "", ""
+			return
+		}
+		a.menu = nil
+	case k.Is("ctrl+c"):
 		a.menu = nil
 	case k.Is("up"), k.Is("ctrl+p"):
 		m.sel = max(m.sel-1, 0)
@@ -291,8 +309,32 @@ func (a *app) pickerNode() tern.Element {
 		Size: size, Preview: pane, Title: ui.T(m.title), Subtitle: ui.T(m.subtitle), Icon: ui.IconName(firstNonEmpty(m.icon, "list")),
 		Query: &query, Cursor: &cursor, Noun: firstNonEmpty(m.noun, "items"), Total: ptr(len(m.items)),
 		Items: items, Order: order, Selected: sel, Current: current, Hits: hits, Columns: m.columns,
+		Scopes: m.scopes, Scope: m.scope,
 		Actions:  a.pickerActions(m),
 		Children: preview,
+	}
+	if m.armed != "" && time.Since(m.armedAt) <= confirmWindow {
+		p.Confirm = &ui.Confirm{Text: ui.T(m.confirmText), Act: m.confirmAct, Label: m.confirmLabel}
+	}
+	if len(m.scopes) > 0 {
+		applyScope := func(id string) {
+			a.locked(func() {
+				if a.menu != m || id == "" {
+					return
+				}
+				m.scope = id
+				m.sel = 0
+				m.armed, m.confirmText, m.confirmAct, m.confirmLabel = "", "", "", ""
+				if m.onScope != nil {
+					m.onScope(id)
+				}
+			})
+		}
+		p.OnAction["scope"] = func(ev *tern.Action) { applyScope(ev.Value) }
+		for _, sc := range m.scopes {
+			scID := sc.ID
+			p.OnAction[scID] = func(*tern.Action) { applyScope(scID) }
+		}
 	}
 	if m.stripItems != nil {
 		selItem := -1
@@ -339,7 +381,7 @@ func (a *app) pickerNode() tern.Element {
 func (a *app) pickerActions(m *menu) []ui.PickerAction {
 	var out []ui.PickerAction
 	for _, act := range m.actions {
-		out = append(out, ui.PickerAction{ID: act.id, Label: act.label, Keys: []string{act.key}})
+		out = append(out, ui.PickerAction{ID: act.id, Label: act.label, Keys: []string{act.key}, Danger: act.danger})
 	}
 	return append(out, ui.PickerAction{ID: "close", Label: "Close", Keys: []string{"esc"}},
 		ui.PickerAction{ID: "choose", Label: "Choose", Keys: []string{"enter"}, Primary: true})

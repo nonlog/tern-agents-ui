@@ -165,11 +165,7 @@ func errText(err error) string {
 
 // cmdDiff shows what the current or last turn changed.
 func (a *app) cmdDiff(string) {
-	if strings.TrimSpace(a.turnDiff) == "" {
-		a.toastLocked("info", "No changes in this turn yet")
-		return
-	}
-	a.addLocal(localCard{Title: "Changes this turn", Text: "```diff\n" + a.turnDiff + "\n```"})
+	a.openDiffReviewLocked()
 }
 
 // rateLimitsLocked lists the main allowance's windows, then each other

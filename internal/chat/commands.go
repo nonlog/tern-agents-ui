@@ -76,7 +76,7 @@ func init() {
 		{"export", "", "Save the conversation as JSON in this directory", (*app).cmdExport, featExport},
 		{"review", "[uncommitted|branch <base>|commit <sha>|instructions]", "Review code changes", (*app).cmdReview, featReview},
 		{"goal", "[objective|pause|resume|clear]", "Show or set the goal Codex works toward", (*app).cmdGoal, featGoals},
-		{"diff", "", "Show what the current or last turn changed", (*app).cmdDiff, featTurnDiff},
+		{"diff", "", "Review git or turn changes in a split diff overlay", (*app).cmdDiff, featNone},
 		{"agents", "", "List the subagents Claude can start", (*app).cmdAgents, featAgents},
 		{"permissions", "", "Show the permission rules in effect", (*app).cmdPermissions, featPermissionRules},
 		{"usage", "", "Show plan usage and rate limits", (*app).cmdUsage, featPlanUsage},
@@ -225,6 +225,42 @@ func (a *app) sessionConfigForResumeLocked(s agent.SessionSummary) agent.Config 
 
 func (a *app) cmdQuit(string) { a.quit() }
 
+func normDirKey(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return strings.ToLower(filepath.Clean(dir))
+}
+
+func (a *app) listAllSessionsLocked(then func([]agent.SessionSummary)) {
+	lister, ok := a.backend.Provider().(agent.SessionLister)
+	if !ok {
+		a.toastLocked("info", a.backend.Name()+" does not list past conversations")
+		return
+	}
+	cwd, gen := a.cwd, a.gen
+	a.async("Sessions", func(ctx context.Context) error {
+		sessions, err := lister.ListSessions(ctx, agent.ListSessionsOptions{Cwd: "", Limit: 500})
+		if err != nil || len(sessions) == 0 {
+			sessions, err = lister.ListSessions(ctx, agent.ListSessionsOptions{Cwd: cwd, Limit: 500})
+		}
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if gen != a.gen {
+			return nil
+		}
+		if len(sessions) == 0 {
+			a.toastLocked("info", "No past conversations found")
+			return nil
+		}
+		then(sessions)
+		return nil
+	})
+}
+
 func (a *app) cmdResume(arg string) {
 	if arg != "" {
 		// Check the id first: a typo must not end the conversation.
@@ -244,36 +280,166 @@ func (a *app) cmdResume(arg string) {
 		})
 		return
 	}
-	a.listSessionsLocked(func(sessions []agent.SessionSummary) {
-		var items []choice
-		for _, s := range sessions {
-			id := s.ID
-			label := firstNonEmpty(s.Title, firstLine(s.FirstPrompt), id)
-			var pv strings.Builder
-			fmt.Fprintf(&pv, "### %s\n\n", label)
-			if s.FirstPrompt != "" {
-				fmt.Fprintf(&pv, "**First** %s\n\n", firstLine(s.FirstPrompt))
-			}
-			if s.LastPrompt != "" && s.LastPrompt != s.FirstPrompt {
-				fmt.Fprintf(&pv, "**Latest** %s\n\n", firstLine(s.LastPrompt))
-			}
-			fmt.Fprintf(&pv, "| | |\n| --- | --- |\n| Updated | %s |\n", s.UpdatedAt.Local().Format("Jan 2 15:04"))
-			if s.Model != "" {
-				fmt.Fprintf(&pv, "| Model | %s |\n", s.Model)
-			}
-			fmt.Fprintf(&pv, "| Session | `%s` |\n", id)
-			sum := s
-			items = append(items, choice{Label: label, Icon: "message", Current: id == a.info.ID,
-				Facts: map[string]any{"when": relTime(s.UpdatedAt)}, Preview: pv.String(), Run: func() {
-					go a.start(a.sessionConfigForResumeLocked(sum))
-				}})
+	a.listAllSessionsLocked(func(sessions []agent.SessionSummary) {
+		curKey := normDirKey(a.cwd)
+		type folderStat struct {
+			key   string
+			raw   string
+			count int
 		}
-		ids := make([]string, len(sessions))
-		for i, s := range sessions {
-			ids[i] = s.ID
+		var folderOrder []string
+		folderMap := map[string]*folderStat{}
+		cwdCount := 0
+
+		// Mutable parallel slices so in-place deletion updates the open picker cleanly.
+		rows := append([]agent.SessionSummary(nil), sessions...)
+		var m *menu
+
+		buildResumeData := func() ([]choice, []ui.Scope) {
+			folderOrder = nil
+			folderMap = map[string]*folderStat{}
+			cwdCount = 0
+			var items []choice
+			for _, s := range rows {
+				id := s.ID
+				label := firstNonEmpty(s.Title, firstLine(s.FirstPrompt), id)
+				sKey := normDirKey(s.Cwd)
+				scopeID := sKey
+				if sKey == "" || sKey == curKey {
+					scopeID = "cwd"
+					cwdCount++
+				} else {
+					if fs, ok := folderMap[sKey]; ok {
+						fs.count++
+					} else {
+						folderMap[sKey] = &folderStat{key: sKey, raw: s.Cwd, count: 1}
+						folderOrder = append(folderOrder, sKey)
+					}
+				}
+				var pv strings.Builder
+				fmt.Fprintf(&pv, "### %s\n\n", label)
+				if s.FirstPrompt != "" {
+					fmt.Fprintf(&pv, "**First** %s\n\n", firstLine(s.FirstPrompt))
+				}
+				if s.LastPrompt != "" && s.LastPrompt != s.FirstPrompt {
+					fmt.Fprintf(&pv, "**Latest** %s\n\n", firstLine(s.LastPrompt))
+				}
+				fmt.Fprintf(&pv, "| | |\n| --- | --- |\n| Updated | %s |\n", s.UpdatedAt.Local().Format("Jan 2 15:04"))
+				if s.Cwd != "" {
+					fmt.Fprintf(&pv, "| Folder | `%s` |\n", tildePath(s.Cwd))
+				}
+				if s.Model != "" {
+					fmt.Fprintf(&pv, "| Model | %s |\n", s.Model)
+				}
+				fmt.Fprintf(&pv, "| Session | `%s` |\n", id)
+				sum := s
+				folderTag := filepath.Base(firstNonEmpty(s.Cwd, a.cwd))
+				items = append(items, choice{
+					Label:   label,
+					Icon:    "message",
+					Current: id == a.info.ID,
+					Scope:   scopeID,
+					Facts:   map[string]any{"folder": folderTag, "when": relTime(s.UpdatedAt)},
+					Preview: pv.String(),
+					Run: func() {
+						if sum.Cwd != "" && normDirKey(sum.Cwd) != normDirKey(a.cwd) {
+							a.cwd = sum.Cwd
+						}
+						go a.start(a.sessionConfigForResumeLocked(sum))
+					},
+				})
+			}
+			var scopes []ui.Scope
+			curCount := cwdCount
+			totalCount := len(rows)
+			scopes = append(scopes,
+				ui.Scope{ID: "cwd", Label: ui.T(filepath.Base(a.cwd)), Icon: ui.IconFolder, Count: &curCount},
+				ui.Scope{ID: "all", Label: ui.T("All folders"), Icon: ui.IconGlobe, Count: &totalCount},
+			)
+			for idx, fk := range folderOrder {
+				if idx >= 12 {
+					break
+				}
+				fs := folderMap[fk]
+				c := fs.count
+				scopes = append(scopes, ui.Scope{ID: fs.key, Label: ui.T(filepath.Base(fs.raw)), Group: "Folders", Icon: ui.IconFolder, Count: &c})
+			}
+			return items, scopes
 		}
-		a.openPickerLocked(&menu{title: "Resume a conversation", subtitle: tildePath(a.cwd), noun: "conversations", icon: "history",
-			items: items, columns: []ui.PickerColumn{{ID: "when", Format: ui.FormatText}}, actions: a.sessionActionsLocked(ids, items)})
+
+		items, scopes := buildResumeData()
+		initScope := "cwd"
+		if cwdCount == 0 {
+			initScope = "all"
+		}
+		var acts []menuAction
+		if _, ok := a.backend.Provider().(sessionRenamer); ok {
+			acts = append(acts, menuAction{id: "rename", label: "Rename", key: "ctrl+r", run: func(i int) {
+				if i < 0 || i >= len(rows) {
+					return
+				}
+				a.menu = nil
+				lbl := firstNonEmpty(rows[i].Title, firstLine(rows[i].FirstPrompt), rows[i].ID)
+				a.renaming = &renameTarget{id: rows[i].ID, title: lbl, draft: a.composer.String()}
+				a.composer.set(lbl)
+			}})
+		}
+		if del, ok := a.backend.Provider().(agent.SessionDeleter); ok {
+			acts = append(acts, menuAction{id: "delete", label: "Delete", key: "ctrl+d", confirm: true, danger: true, run: func(i int) {
+				if i < 0 || i >= len(rows) {
+					return
+				}
+				target := rows[i]
+				if target.ID == a.info.ID {
+					a.toastLocked("info", "This conversation is open; /new first to delete it")
+					return
+				}
+				lbl := firstNonEmpty(target.Title, firstLine(target.FirstPrompt), target.ID)
+				delCwd := firstNonEmpty(target.Cwd, a.cwd)
+				a.async("Delete", func(ctx context.Context) error {
+					if err := del.DeleteSession(ctx, target.ID, delCwd); err != nil {
+						return err
+					}
+					a.mu.Lock()
+					defer a.mu.Unlock()
+					// Remove deleted row in-place while keeping /resume open
+					for ri, r := range rows {
+						if r.ID == target.ID {
+							rows = append(rows[:ri], rows[ri+1:]...)
+							break
+						}
+					}
+					if a.menu == m {
+						if len(rows) == 0 {
+							a.menu = nil
+						} else {
+							m.items, m.scopes = buildResumeData()
+							if vis := m.visible(); len(vis) == 0 && m.scope != "all" {
+								m.scope = "all"
+							}
+						}
+					}
+					a.toastLocked("success", "Deleted “"+lbl+"”")
+					return nil
+				})
+			}})
+		}
+
+		m = &menu{
+			title:    "Resume a conversation",
+			subtitle: tildePath(a.cwd),
+			noun:     "conversations",
+			icon:     "history",
+			items:    items,
+			scopes:   scopes,
+			scope:    initScope,
+			columns: []ui.PickerColumn{
+				{ID: "folder", Format: ui.FormatText},
+				{ID: "when", Format: ui.FormatText},
+			},
+			actions: acts,
+		}
+		a.openPickerLocked(m)
 	})
 }
 

@@ -611,3 +611,64 @@ func TestCommandIconsAndModelPickerEffortStrip(t *testing.T) {
 		t.Fatalf("expected effort to switch to max, got %q", a.effort)
 	}
 }
+
+func TestOmpParityFeatures(t *testing.T) {
+	// 1. Picker Scopes + native ui.Confirm bar on Delete
+	a := newApp(context.Background(), piBackend{}, agent.Config{}, nil)
+	a.mu.Lock()
+	deleted := false
+	m := &menu{
+		title: "Resume a conversation",
+		items: []choice{
+			{Label: "Chat A", Scope: "cwd"},
+			{Label: "Chat B", Scope: `d:\other`},
+		},
+		scopes: []ui.Scope{{ID: "cwd", Label: ui.T("General")}, {ID: "all", Label: ui.T("All folders")}},
+		scope:  "cwd",
+		actions: []menuAction{{id: "delete", label: "Delete", key: "ctrl+d", confirm: true, danger: true, run: func(i int) { deleted = true }}},
+	}
+	a.menu = m
+	if len(m.visible()) != 1 || m.visible()[0] != 0 {
+		t.Fatalf("expected 1 visible item in cwd scope, got %v", m.visible())
+	}
+	m.scope = "all"
+	if len(m.visible()) != 2 {
+		t.Fatalf("expected 2 visible items in all scope, got %v", m.visible())
+	}
+	// First delete press arms native ui.Confirm without deleting yet
+	a.actLocked(m, m.actions[0])
+	if deleted {
+		t.Fatal("expected first delete press to arm confirm strip")
+	}
+	p := a.pickerNode().(ui.Picker)
+	if p.Confirm == nil || p.Confirm.Act != "delete" {
+		t.Fatalf("expected native ui.Confirm bar, got %+v", p.Confirm)
+	}
+	// Second press confirms deletion
+	a.actLocked(m, m.actions[0])
+	if !deleted {
+		t.Fatal("expected second delete press to execute delete")
+	}
+
+	// 2. Context estimation for non-Claude backends (Pi/Codex/Droid)
+	a.contextTokens = 50000
+	a.contextWindow = 400000
+	u := a.estimateContextUsageLocked()
+	if u == nil || u.TotalTokens != 50000 || u.MaxTokens != 400000 || len(u.Categories) == 0 {
+		t.Fatalf("unexpected estimated context usage: %+v", u)
+	}
+	a.mu.Unlock()
+
+	// 3. Unified diff parser for /diff code review overlay
+	raw := "diff --git a/foo.go b/foo.go\n--- a/foo.go\n+++ b/foo.go\n@@ -1,2 +1,3 @@\n package main\n+var x = 1\n-var y = 2\n"
+	files := parseUnifiedDiff(raw)
+	if len(files) != 1 || files[0].Path != "foo.go" || files[0].Added != 1 || files[0].Removed != 1 {
+		t.Fatalf("unexpected parsed diff: %+v", files)
+	}
+
+	// 4. Plan TOC extraction
+	headings := extractPlanHeadings("# Overview\ntext\n## Step 1\n## Step 2\n")
+	if len(headings) != 3 || headings[0] != "Overview" || headings[2] != "Step 2" {
+		t.Fatalf("unexpected plan headings: %v", headings)
+	}
+}

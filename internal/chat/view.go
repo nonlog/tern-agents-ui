@@ -1478,6 +1478,11 @@ func (a *app) layerRegion() tern.Nodes {
 	if a.showContext && a.menu == nil {
 		layer = append(layer, a.contextNode())
 	}
+	if a.review != nil && a.menu == nil {
+		if ov := a.reviewOverlay(); ov != nil {
+			layer = append(layer, ov)
+		}
+	}
 	if a.prefs != nil {
 		layer = append(layer, a.prefsNode())
 	}

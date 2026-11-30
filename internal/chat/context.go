@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/saanuregh/agent-cli-connector"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 	"github.com/stencil-hq/tern-sdk/go/tern/ui"
 )
@@ -14,6 +15,12 @@ import (
 // contextUsage is Claude Code's context breakdown, as its get_context_usage
 // control request reports it (the data behind its own /context). It is an
 // estimate the CLI computes locally, so refreshing it costs no API call.
+type contextCategory struct {
+	Name   string `json:"name"`
+	Tokens int64  `json:"tokens"`
+	Kind   string `json:"kind"` // used, deferred, buffer, free
+}
+
 type contextUsage struct {
 	TotalTokens          int64   `json:"totalTokens"`
 	MaxTokens            int64   `json:"maxTokens"`
@@ -21,11 +28,7 @@ type contextUsage struct {
 	Model                string  `json:"model"`
 	AutoCompactThreshold int64   `json:"autoCompactThreshold"`
 	IsAutoCompactEnabled bool    `json:"isAutoCompactEnabled"`
-	Categories           []struct {
-		Name   string `json:"name"`
-		Tokens int64  `json:"tokens"`
-		Kind   string `json:"kind"` // used, deferred, buffer, free
-	} `json:"categories"`
+	Categories           []contextCategory `json:"categories"`
 	MemoryFiles []struct {
 		Path   string `json:"path"`
 		Type   string `json:"type"`
@@ -117,34 +120,101 @@ func (a *app) contextLoop() {
 }
 
 func (a *app) toggleContextLocked() {
-	if !a.backend.Has(featContextBreakdown) {
-		// The agent reports totals only; the ring already shows them.
-		if a.contextWindow == 0 {
-			a.toastLocked("info", "No context use reported yet")
-		} else {
-			a.toastLocked("info", "Context: "+a.contextHint())
-		}
-		return
-	}
 	a.showContext = !a.showContext
 	if a.showContext {
-		a.refreshContextLocked()
+		if a.backend.Has(featContextBreakdown) {
+			a.refreshContextLocked()
+		}
 	}
 	a.changed()
+}
+
+// estimateContextUsageLocked synthesizes a visual breakdown for backends that
+// report total tokens + window size without Claude's per-category API.
+func (a *app) estimateContextUsageLocked() *contextUsage {
+	maxTok := a.contextWindow
+	if maxTok <= 0 {
+		if m, ok := a.findModelLocked(a.model); ok && m.ContextWindow > 0 {
+			maxTok = m.ContextWindow
+		}
+	}
+	if maxTok <= 0 {
+		maxTok = 200000
+	}
+	var msgChars, toolChars, thinkChars int64
+	for _, id := range a.order {
+		e := a.entries[id]
+		if e == nil || e.local != nil {
+			continue
+		}
+		switch e.item.Kind {
+		case agent.ItemUserMessage, agent.ItemAssistantMessage:
+			msgChars += int64(len(e.item.Text))
+		case agent.ItemReasoning:
+			thinkChars += int64(len(e.item.Text))
+		case agent.ItemToolCall:
+			if e.item.Tool != nil {
+				toolChars += int64(len(e.item.Tool.Command) + len(e.item.Tool.Output) + len(e.item.Tool.Input))
+			}
+		}
+	}
+	estMsg := msgChars / 4
+	estTool := toolChars / 4
+	estThink := thinkChars / 4
+	total := a.contextTokens
+	if total <= 0 {
+		total = estMsg + estTool + estThink
+	}
+	sumEst := estMsg + estTool + estThink
+	var sysTok int64
+	if total > sumEst {
+		sysTok = total - sumEst
+	} else if sumEst > 0 && total > 0 && sumEst > total {
+		scale := float64(total) / float64(sumEst)
+		estMsg = int64(float64(estMsg) * scale)
+		estTool = int64(float64(estTool) * scale)
+		estThink = int64(float64(estThink) * scale)
+	}
+	freeTok := max(maxTok-total, int64(0))
+	var cats []contextCategory
+	if sysTok > 0 {
+		cats = append(cats, contextCategory{Name: "System & tools", Tokens: sysTok, Kind: "used"})
+	}
+	if estMsg > 0 {
+		cats = append(cats, contextCategory{Name: "Messages", Tokens: estMsg, Kind: "used"})
+	}
+	if estTool > 0 {
+		cats = append(cats, contextCategory{Name: "Tool outputs", Tokens: estTool, Kind: "used"})
+	}
+	if estThink > 0 {
+		cats = append(cats, contextCategory{Name: "Reasoning", Tokens: estThink, Kind: "used"})
+	}
+	if freeTok > 0 {
+		cats = append(cats, contextCategory{Name: "Free space", Tokens: freeTok, Kind: "free"})
+	}
+	return &contextUsage{
+		Model:       shortModel(a.model),
+		TotalTokens: total,
+		MaxTokens:   maxTok,
+		Categories:  cats,
+	}
 }
 
 // contextNode is the live viewer: a grid and a bar of what fills the
 // window, a legend, and folded details, above the composer.
 func (a *app) contextNode() tern.Element {
 	u := a.ctxUsage
+	if u == nil && !a.backend.Has(featContextBreakdown) {
+		u = a.estimateContextUsageLocked()
+	}
 	var body []tern.Element
 	if u == nil {
 		body = append(body, ui.Text{Common: ui.Common{Key: "wait"}, Spans: []ui.Span{{T: "Measuring the context…", S: "muted"}}})
 	} else {
 		body = a.contextBody(u)
 	}
-	return ui.Overlay{Common: ui.Common{Key: "context", Role: "agent.context"}, Anchor: ui.AtNode("dock.composer", "above"),
-		Size: ui.SizeLG, Head: ui.Spans(ui.Span{T: "Context", S: "strong"}, ui.Span{T: "  live · Esc closes", S: "muted"}),
+	return ui.Overlay{Common: ui.Common{Key: "context", Role: "omp.overlay.context"}, Anchor: ui.AtNode("dock.composer", "above"),
+		Size: ui.SizeLG, Head: ui.Spans(ui.Span{T: "Context", S: "strong"}, ui.Span{T: "  " + shortModel(a.model) + " · Esc closes", S: "muted"}),
 		Children: body}
 }
 

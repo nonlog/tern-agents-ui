@@ -518,8 +518,7 @@ func (a *app) planOverlay(r *agent.PermissionRequest) tern.Element {
 			ui.Row{Common: ui.Common{Key: "tools", Role: "omp.plan.tools"}, Justify: ui.JustifyEnd, Gap: ui.GapSM, Children: ui.Nodes(
 				shortcutButton("keep", "Keep planning", "esc", "", func() { a.locked(func() { a.planCursor = 2; a.planChooseLocked(r) }) }),
 			)},
-			ui.Col{Common: ui.Common{Key: "body", Role: "omp.plan.body", Grow: 1}, Gap: ui.GapMD, Children: ui.Nodes(
-				ui.Md{Common: ui.Common{Key: "plan", Actions: &ui.Actions{Menu: []string{"copy"}}}, Text: r.Plan})},
+			a.planDocNode(r.Plan),
 			ui.List{CommonWithoutMax: ui.CommonWithoutMax{Key: "options", Role: "omp.plan.options",
 				OnActivate: func(e *tern.Activate) { choose(e.Item) }, OnSelect: func(e *tern.Select) { choose(e.Item) }},
 				Selected: fmt.Sprintf("layer.plan.options.o%d", a.planCursor), Children: items},
@@ -578,4 +577,34 @@ func (a *app) planFeedbackLocked(text string) bool {
 	}
 	a.planFeedback = ""
 	return false
+}
+
+func extractPlanHeadings(md string) []string {
+	var out []string
+	for _, raw := range strings.Split(md, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "# ") || strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
+			title := strings.TrimSpace(strings.TrimLeft(line, "#"))
+			if title != "" {
+				out = append(out, title)
+			}
+		}
+	}
+	return out
+}
+
+func (a *app) planDocNode(plan string) tern.Element {
+	body := ui.Col{Common: ui.Common{Key: "body", Role: "omp.plan.body", Grow: 1}, Gap: ui.GapMD, Children: ui.Nodes(
+		ui.Md{Common: ui.Common{Key: "plan", Actions: &ui.Actions{Menu: []string{"copy"}}}, Text: plan})}
+	headings := extractPlanHeadings(plan)
+	if len(headings) < 2 {
+		return body
+	}
+	var tocNodes []tern.Element
+	tocNodes = append(tocNodes, ui.Text{Common: ui.Common{Key: "toc-head"}, Spans: []ui.Span{{T: "Outline", S: "muted"}}})
+	for i, h := range headings {
+		tocNodes = append(tocNodes, ui.Text{Common: ui.Common{Key: fmt.Sprint("h", i), Role: "omp.plan.toc.depth1"}, Spans: []ui.Span{{T: h, S: "muted"}}})
+	}
+	toc := ui.Col{Common: ui.Common{Key: "toc", Role: "omp.plan.toc", Min: &ui.Bounds{W: ui.Ch(20)}, Max: &ui.Bounds{W: ui.Ch(28)}}, Gap: ui.GapXS, Children: tocNodes}
+	return ui.Row{Common: ui.Common{Key: "doc", Role: "omp.plan.doc", Grow: 1}, Gap: ui.GapMD, Children: ui.Nodes(toc, body)}
 }

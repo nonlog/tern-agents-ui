@@ -104,6 +104,7 @@ type app struct {
 	ctxAt       time.Time
 	ctxBusy     bool
 	showContext bool // the live context viewer is open
+	review        *reviewState
 
 	attachments     []attachment            // files going with the next message
 	sentAttachments map[string][]attachment // by the message's client id
@@ -192,6 +193,7 @@ type choice struct {
 	Run     func()
 	Icon    string
 	Tag     string
+	Scope   string
 	Current bool           // marked with a check
 	Facts   map[string]any // values for the picker's columns
 	Badges  []string

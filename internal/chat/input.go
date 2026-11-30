@@ -61,6 +61,10 @@ func (a *app) key(k tern.Key) error {
 		a.planFeedback = ""
 		return nil
 	}
+	if a.review != nil && !k.Is("ctrl+c") {
+		a.reviewKey(k)
+		return nil
+	}
 	if a.showContext && k.Is("escape") {
 		a.showContext = false
 		return nil
