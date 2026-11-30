@@ -358,6 +358,21 @@ func (a *app) attachmentChips(key string, atts []attachment) tern.Element {
 func (a *app) sentAttachmentsNode(atts []attachment) tern.Element {
 	var kids []tern.Element
 	for i, at := range atts {
+		if at.Image {
+			if id := a.imageBlob(at.Path); id != "" {
+				kids = append(kids, ui.Image{
+					Common: ui.Common{
+						Key:     fmt.Sprint("img", i),
+						Role:    "omp.user.image",
+						Title:   at.Path,
+						Actions: &ui.Actions{Click: "zoom"},
+					},
+					Blob: id,
+					Alt:  filepath.Base(at.Path),
+				})
+				continue
+			}
+		}
 		kids = append(kids, ui.Col{Common: ui.Common{Key: fmt.Sprint("a", i), Title: at.Path}, Children: ui.Nodes(a.attachmentPreview(at, "24ch"))})
 	}
 	return ui.Row{Common: ui.Common{Key: "images", Role: "omp.user.images"}, Wrap: true, Gap: ui.GapSM, Align: ui.AlignStart, Children: kids}

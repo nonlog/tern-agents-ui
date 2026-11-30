@@ -124,12 +124,19 @@ func (a *app) buildTurnNodes(turnKey, userID string, turnIDs []string, isLastTur
 		}
 		finalStart--
 	}
+	// Keep the trailing thought right above the final reply (omp style: "Thought for 4s >")
+	if finalStart < len(turnIDs) && finalStart > 0 {
+		if prev := a.entries[turnIDs[finalStart-1]]; prev != nil && prev.item.Kind == agent.ItemReasoning {
+			finalStart--
+		}
+	}
 	workIDs := turnIDs[:finalStart]
 	finalIDs := turnIDs[finalStart:]
 
 	var workNodes []tern.Element
 	var steps []string
 	nTools := 0
+	nThoughts := 0
 	workRunning := false
 	flushSteps := func() {
 		if len(steps) == 0 {
@@ -160,6 +167,8 @@ func (a *app) buildTurnNodes(turnKey, userID string, turnIDs []string, isLastTur
 		}
 		if se.item.Kind == agent.ItemToolCall {
 			nTools++
+		} else if se.item.Kind == agent.ItemReasoning {
+			nThoughts++
 		}
 		if se.item.Status == agent.ItemRunning {
 			workRunning = true
@@ -187,7 +196,7 @@ func (a *app) buildTurnNodes(turnKey, userID string, turnIDs []string, isLastTur
 		}
 		out = append(out, ui.Section{
 			Common:      ui.Common{Key: keyPrefix + turnKey, Role: role},
-			Head:        ui.Spans(turnWorkHeader(dur, nTools, turnRunning)...),
+			Head:        ui.Spans(turnWorkHeader(dur, nTools, nThoughts, turnRunning)...),
 			Collapsible: true,
 			Collapsed:   collapsed,
 			Children:    workNodes,
@@ -261,14 +270,23 @@ func fmtWorkDuration(d time.Duration) string {
 	return fmt.Sprintf("%dm %ds", m, s)
 }
 
-func turnWorkHeader(dur time.Duration, nTools int, running bool) []ui.Span {
+func turnWorkHeader(dur time.Duration, nTools, nThoughts int, running bool) []ui.Span {
 	if running {
 		return []ui.Span{{T: "Working…", S: "muted", Fx: ui.FxShimmer}}
 	}
+	var parts []string
 	if dur > 0 {
-		return []ui.Span{{T: "Worked for " + fmtWorkDuration(dur), S: "muted"}}
+		parts = append(parts, "Worked for "+fmtWorkDuration(dur))
+	} else {
+		parts = append(parts, "Worked")
 	}
-	return []ui.Span{{T: "Worked · " + plural(nTools, "step"), S: "muted"}}
+	if nTools > 0 {
+		parts = append(parts, plural(nTools, "step"))
+	}
+	if nThoughts > 0 {
+		parts = append(parts, plural(nThoughts, "thought"))
+	}
+	return []ui.Span{{T: strings.Join(parts, " · "), S: "muted"}}
 }
 
 // usageFooter is the quiet line under a finished turn, as omp draws it.
@@ -545,10 +563,40 @@ func (a *app) userNode(key string, it agent.Item) tern.Element {
 			ui.Badge{Common: ui.Common{Key: "queued", Tone: ui.ToneAccent, Title: "Click to cancel",
 				OnClick: func(*tern.Action) { a.locked(func() { a.cancelQueuedLocked(it.ID, nil) }) }}, Text: "queued · cancel"})})
 	}
-	if atts := a.sentAttachments[firstNonEmpty(it.ClientID, it.ID)]; len(atts) > 0 {
+	atts := a.sentAttachments[firstNonEmpty(it.ClientID, it.ID)]
+	if len(atts) > 0 {
 		children = append(children, a.sentAttachmentsNode(atts))
-	}
-	if strings.TrimSpace(it.Text) != "" {
+		var tagSpans []ui.Span
+		for i, at := range atts {
+			if at.Image {
+				if len(tagSpans) > 0 {
+					tagSpans = append(tagSpans, ui.Span{T: " "})
+				}
+				tagSpans = append(tagSpans, ui.Span{T: fmt.Sprintf("#%d", i+1), S: "accent"})
+			}
+		}
+		if len(tagSpans) > 0 && strings.TrimSpace(it.Text) != "" && !strings.Contains(it.Text, "\n") {
+			tagSpans = append(tagSpans, ui.Span{T: " " + strings.TrimSpace(it.Text)})
+			children = append(children, ui.Row{
+				Common:   ui.Common{Key: "text", Role: "omp.user.attachments", Actions: &ui.Actions{Menu: []string{"copy"}}},
+				Gap:      ui.GapXS,
+				Align:    ui.AlignCenter,
+				Children: ui.Nodes(ui.Icon{Name: ui.IconImage}, ui.Text{Spans: tagSpans}),
+			})
+		} else {
+			if len(tagSpans) > 0 {
+				children = append(children, ui.Row{
+					Common:   ui.Common{Key: "img-tags", Role: "omp.user.attachments"},
+					Gap:      ui.GapXS,
+					Align:    ui.AlignCenter,
+					Children: ui.Nodes(ui.Icon{Name: ui.IconImage}, ui.Text{Spans: tagSpans}),
+				})
+			}
+			if strings.TrimSpace(it.Text) != "" {
+				children = append(children, ui.Md{Common: ui.Common{Key: "text", Actions: &ui.Actions{Menu: []string{"copy"}}}, Text: it.Text})
+			}
+		}
+	} else if strings.TrimSpace(it.Text) != "" {
 		children = append(children, ui.Md{Common: ui.Common{Key: "text", Actions: &ui.Actions{Menu: []string{"copy"}}}, Text: it.Text})
 	}
 	return ui.Card{Common: ui.Common{Key: key, Role: "omp.user"}, Children: children}
@@ -1765,7 +1813,7 @@ const (
 
 func isGroupableStep(it agent.Item) bool {
 	if it.Kind == agent.ItemReasoning {
-		return true
+		return false
 	}
 	if it.Kind != agent.ItemToolCall || it.Tool == nil {
 		return false

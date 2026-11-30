@@ -207,7 +207,6 @@ func TestCodexStyleStepGrouping(t *testing.T) {
 	a.mu.Lock()
 	a.upsertLocked(agent.Item{ID: "u1", Kind: agent.ItemUserMessage, Text: "check repo", Status: agent.ItemDone})
 	a.upsertLocked(agent.Item{ID: "t1", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "bash", Kind: agent.ToolShell, Command: "ls"}})
-	a.upsertLocked(agent.Item{ID: "r1", Kind: agent.ItemReasoning, Text: "let me search next", Status: agent.ItemDone})
 	a.upsertLocked(agent.Item{ID: "t2", Kind: agent.ItemToolCall, Status: agent.ItemRunning, Tool: &agent.ToolCall{Name: "ctx_search", Kind: agent.ToolOther}})
 	nodes := a.mainRegion()
 	a.mu.Unlock()
@@ -217,7 +216,7 @@ func TestCodexStyleStepGrouping(t *testing.T) {
 	}
 	col, ok := nodes[1].(ui.Col)
 	if !ok || len(col.Children) != 1 {
-		t.Fatalf("expected 1 collapsed step group even with interleaved Thought, got %T len=%d", nodes[1], len(col.Children))
+		t.Fatalf("expected 1 collapsed step group, got %T len=%d", nodes[1], len(col.Children))
 	}
 	grp, ok := col.Children[0].(ui.Tool)
 	if !ok || grp.Role != "agent.step-group" {
@@ -226,8 +225,8 @@ func TestCodexStyleStepGrouping(t *testing.T) {
 	if grp.Status != ui.Running || !strings.Contains(fmt.Sprint(grp.Title), "Searching") {
 		t.Fatalf("unexpected running group: status=%v title=%v", grp.Status, grp.Title)
 	}
-	if len(grp.Children) != 3 {
-		t.Fatalf("expected 3 nested children (t1, Thought, t2) inside group, got %d", len(grp.Children))
+	if len(grp.Children) != 2 {
+		t.Fatalf("expected 2 nested children (t1, t2) inside group, got %d", len(grp.Children))
 	}
 
 	// Mark second tool done and verify summary sits directly in Title ("Ran 1 command, 1 search")
@@ -276,18 +275,18 @@ func TestCodexStyleThreeLevelTurnWork(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(work.Head), "Worked for 4m 15s") {
 		t.Fatalf("expected Worked for 4m 15s header, got %v", work.Head)
 	}
-	// Level 1 children inside work: step-group(t1,r1,t2), commentary(a1), step-group(t3)
-	if len(work.Children) != 3 {
-		t.Fatalf("expected 3 work children (group1, commentary, group2), got %d", len(work.Children))
+	// Level 1 children inside work: step-group(t1), Thought(r1), step-group(t2), commentary(a1), step-group(t3)
+	if len(work.Children) != 5 {
+		t.Fatalf("expected 5 work children (g1, thought, g2, commentary, g3), got %d", len(work.Children))
 	}
-	if g1, ok := work.Children[0].(ui.Tool); !ok || g1.Role != "agent.step-group" || len(g1.Children) != 3 {
-		t.Fatalf("expected step-group with 3 items, got %T", work.Children[0])
+	if th, ok := work.Children[1].(ui.Section); !ok || th.Role != "omp.thinking" || !th.Collapsible {
+		t.Fatalf("expected standalone collapsible omp.thinking section, got %T role=%q", work.Children[1], th.Role)
 	}
-	if md, ok := work.Children[1].(ui.Md); !ok || !strings.Contains(md.Text, "Root cause confirmed") {
-		t.Fatalf("expected intermediate commentary ui.Md inside work, got %T", work.Children[1])
+	if md, ok := work.Children[3].(ui.Md); !ok || !strings.Contains(md.Text, "Root cause confirmed") {
+		t.Fatalf("expected intermediate commentary ui.Md inside work, got %T", work.Children[3])
 	}
-	if g2, ok := work.Children[2].(ui.Tool); !ok || g2.Role != "agent.step-group" || len(g2.Children) != 1 {
-		t.Fatalf("expected second step-group with 1 item, got %T", work.Children[2])
+	if g3, ok := work.Children[4].(ui.Tool); !ok || g3.Role != "agent.step-group" || len(g3.Children) != 1 {
+		t.Fatalf("expected trailing step-group with 1 item, got %T", work.Children[4])
 	}
 	// Final reply sits outside work section
 	if finalMd, ok := col1.Children[1].(ui.Md); !ok || !strings.Contains(finalMd.Text, "Done. Updated config.toml.") {
