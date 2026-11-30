@@ -753,3 +753,29 @@ func TestStepGroupNaturalEnglishLabels(t *testing.T) {
 		t.Fatalf("expected 'Ran 2 searches', got %q", got)
 	}
 }
+
+func TestFastPiSessionsAndRenameAndMobileIcon(t *testing.T) {
+	// 1. Mobile icon separation: tpi reports copilot (mapped to pi.svg in chat.css) so omp stays omp.svg
+	if got := ternAppName("tpi"); got != "copilot" {
+		t.Fatalf("ternAppName(tpi) = %q, want copilot", got)
+	}
+	// 2. Pi backend supports /resume Rename
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.mu.Lock()
+	canRename := a.canRenameSessionLocked()
+	a.mu.Unlock()
+	if !canRename {
+		t.Fatal("expected Pi backend to support /resume Rename")
+	}
+	// 3. Fast Pi session listing benchmark (cold & warm)
+	start := time.Now()
+	sessions := fastListPiSessions(500)
+	cold := time.Since(start)
+	start2 := time.Now()
+	sessions2 := fastListPiSessions(500)
+	warm := time.Since(start2)
+	t.Logf("fastListPiSessions: %d sessions, cold=%v, warm=%v", len(sessions), cold, warm)
+	if len(sessions) != len(sessions2) {
+		t.Fatalf("cache mismatch: %d vs %d", len(sessions), len(sessions2))
+	}
+}

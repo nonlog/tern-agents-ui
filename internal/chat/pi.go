@@ -53,7 +53,7 @@ func (piBackend) Defaults(string) (agent.PermissionMode, agent.Effort) {
 func (piBackend) Prepare(*agent.Config) {}
 func (piBackend) Flags(*flag.FlagSet) func(*agent.Config) { return func(*agent.Config) {} }
 func (b piBackend) Start(ctx context.Context, cfg agent.Config) (agent.Session, error) { return b.provider.Start(ctx, cfg) }
-func (piBackend) Warm(context.Context, agent.Config) {}
+func (piBackend) Warm(context.Context, agent.Config) { go fastListPiSessions(500) }
 func (piBackend) Close()                             {}
 func (piBackend) Efforts() []agent.Effort {
 	return []agent.Effort{agent.EffortNone, agent.EffortMinimal, agent.EffortLow, agent.EffortMedium, agent.EffortHigh, agent.EffortXHigh, agent.EffortMax}

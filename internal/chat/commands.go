@@ -238,16 +238,24 @@ func normDirKey(dir string) string {
 }
 
 func (a *app) listAllSessionsLocked(then func([]agent.SessionSummary)) {
+	_, isPi := a.backend.(piBackend)
 	lister, ok := a.backend.Provider().(agent.SessionLister)
-	if !ok {
+	if !ok && !isPi {
 		a.toastLocked("info", a.backend.Name()+" does not list past conversations")
 		return
 	}
 	cwd, gen := a.cwd, a.gen
 	a.async("Sessions", func(ctx context.Context) error {
-		sessions, err := lister.ListSessions(ctx, agent.ListSessionsOptions{Cwd: "", Limit: 500})
-		if err != nil || len(sessions) == 0 {
-			sessions, err = lister.ListSessions(ctx, agent.ListSessionsOptions{Cwd: cwd, Limit: 500})
+		var sessions []agent.SessionSummary
+		var err error
+		if isPi {
+			sessions = fastListPiSessions(500)
+		}
+		if len(sessions) == 0 && ok {
+			sessions, err = lister.ListSessions(ctx, agent.ListSessionsOptions{Cwd: "", Limit: 500})
+			if err != nil || len(sessions) == 0 {
+				sessions, err = lister.ListSessions(ctx, agent.ListSessionsOptions{Cwd: cwd, Limit: 500})
+			}
 		}
 		if err != nil {
 			return err
@@ -378,14 +386,14 @@ func (a *app) cmdResume(arg string) {
 			initScope = "all"
 		}
 		var acts []menuAction
-		if _, ok := a.backend.Provider().(sessionRenamer); ok {
+		if a.canRenameSessionLocked() {
 			acts = append(acts, menuAction{id: "rename", label: "Rename", key: "ctrl+r", run: func(i int) {
 				if i < 0 || i >= len(rows) {
 					return
 				}
 				a.menu = nil
 				lbl := firstNonEmpty(rows[i].Title, firstLine(rows[i].FirstPrompt), rows[i].ID)
-				a.renaming = &renameTarget{id: rows[i].ID, title: lbl, draft: a.composer.String()}
+				a.renaming = &renameTarget{id: rows[i].ID, cwd: firstNonEmpty(rows[i].Cwd, a.cwd), title: lbl, draft: a.composer.String()}
 				a.composer.set(lbl)
 			}})
 		}
@@ -405,6 +413,7 @@ func (a *app) cmdResume(arg string) {
 					if err := del.DeleteSession(ctx, target.ID, delCwd); err != nil {
 						return err
 					}
+					invalidatePiSessionCache("")
 					a.mu.Lock()
 					defer a.mu.Unlock()
 					// Remove deleted row in-place while keeping /resume open
@@ -487,26 +496,45 @@ func (a *app) sessionActionsLocked(ids []string, items []choice) []menuAction {
 }
 
 // renameTarget is the stored conversation the composer is naming.
-type renameTarget struct{ id, title, draft string } // draft is what the composer held before
+type renameTarget struct{ id, cwd, title, draft string } // draft is what the composer held before
+
+func (a *app) canRenameSessionLocked() bool {
+	if _, ok := a.backend.Provider().(sessionRenamer); ok {
+		return true
+	}
+	_, isPi := a.backend.(piBackend)
+	return isPi
+}
 
 // renameLocked saves the composer's text as the conversation's title.
 func (a *app) renameLocked(title string) {
 	r := a.renaming
 	a.renaming = nil
-	rn, ok := a.backend.Provider().(sessionRenamer)
-	if !ok || strings.TrimSpace(title) == "" {
+	clean := strings.TrimSpace(title)
+	if clean == "" {
 		return
 	}
-	cwd := a.cwd
+	rn, hasProviderRenamer := a.backend.Provider().(sessionRenamer)
+	_, isPi := a.backend.(piBackend)
+	if !hasProviderRenamer && !isPi {
+		return
+	}
+	cwd := firstNonEmpty(r.cwd, a.cwd)
 	a.async("Rename", func(ctx context.Context) error {
-		if err := rn.RenameSession(ctx, r.id, cwd, strings.TrimSpace(title)); err != nil {
+		var err error
+		if hasProviderRenamer {
+			err = rn.RenameSession(ctx, r.id, cwd, clean)
+		} else if isPi {
+			err = renamePiSession(r.id, clean)
+		}
+		if err != nil {
 			return err
 		}
 		a.mu.Lock()
 		if r.id == a.info.ID {
-			a.info.Title = strings.TrimSpace(title)
+			a.info.Title = clean
 		}
-		a.toastLocked("success", "Renamed to “"+strings.TrimSpace(title)+"”")
+		a.toastLocked("success", "Renamed to “"+clean+"”")
 		a.mu.Unlock()
 		return nil
 	})
