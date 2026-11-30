@@ -736,3 +736,20 @@ func TestOmpParityWave2(t *testing.T) {
 	}
 	a.mu.Unlock()
 }
+
+func TestStepGroupNaturalEnglishLabels(t *testing.T) {
+	if got := plural(3, "search"); got != "3 searches" {
+		t.Fatalf("plural(3, search) = %q, want 3 searches", got)
+	}
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.mu.Lock()
+	a.upsertLocked(agent.Item{ID: "u1", Kind: agent.ItemUserMessage, Text: "go", Status: agent.ItemDone})
+	a.upsertLocked(agent.Item{ID: "s1", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "Grep", Kind: agent.ToolSearch}})
+	a.upsertLocked(agent.Item{ID: "s2", Kind: agent.ItemToolCall, Status: agent.ItemDone, Tool: &agent.ToolCall{Name: "Grep", Kind: agent.ToolSearch}})
+	nodes := a.mainRegion()
+	a.mu.Unlock()
+	grp := nodes[1].(ui.Col).Children[0].(ui.Tool)
+	if got := fmt.Sprint(grp.Title); !strings.Contains(got, "Ran 2 searches") {
+		t.Fatalf("expected 'Ran 2 searches', got %q", got)
+	}
+}

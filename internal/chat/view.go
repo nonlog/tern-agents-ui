@@ -1941,7 +1941,7 @@ func (a *app) buildStepGroup(ids []string) tern.Element {
 		case stepSearch:
 			title, iconName = "Searching…", "search"
 		case stepRead:
-			title, iconName = "Checking…", "read"
+			title, iconName = "Reading…", "read"
 		case stepEdit:
 			title, iconName = "Editing…", "edit"
 		case stepShell:
@@ -1956,41 +1956,55 @@ func (a *app) buildStepGroup(ids []string) tern.Element {
 		if hasError {
 			status = runState(agent.ItemFailed, true)
 		}
-		var parts []string
-		if nShell > 0 {
-			parts = append(parts, plural(nShell, "command"))
-		}
-		if nSearch > 0 {
-			parts = append(parts, plural(nSearch, "search"))
-		}
-		if nRead > 0 {
-			parts = append(parts, plural(nRead, "read"))
-		}
-		if nEdit > 0 {
-			parts = append(parts, plural(nEdit, "edit"))
-		}
-		if nOther > 0 {
-			parts = append(parts, plural(nOther, "tool"))
-		}
-		var verb string
 		switch {
 		case nSearch > 0 && nShell == 0 && nRead == 0 && nEdit == 0 && nOther == 0:
-			verb, iconName = "Searched", "search"
+			iconName = "search"
+			title = "Ran " + plural(nSearch, "search")
 		case nRead > 0 && nShell == 0 && nSearch == 0 && nEdit == 0 && nOther == 0:
-			verb, iconName = "Checked", "read"
+			iconName = "read"
+			title = "Read " + plural(nRead, "file")
 		case nEdit > 0 && nShell == 0 && nSearch == 0 && nRead == 0 && nOther == 0:
-			verb, iconName = "Edited", "edit"
+			iconName = "edit"
+			title = "Edited " + plural(nEdit, "file")
 		case nShell > 0 && nSearch == 0 && nRead == 0 && nEdit == 0 && nOther == 0:
-			verb, iconName = "Ran", "bash"
-		case nShell == 0 && nEdit == 0:
-			verb, iconName = "Checked", "search"
+			iconName = "bash"
+			title = "Ran " + plural(nShell, "command")
+		case nOther > 0 && nShell == 0 && nSearch == 0 && nRead == 0 && nEdit == 0:
+			iconName = "plug"
+			title = "Used " + plural(nOther, "tool")
+		case nShell == 0 && nEdit == 0 && nOther == 0:
+			iconName = "search"
+			var parts []string
+			if nRead > 0 {
+				parts = append(parts, plural(nRead, "file"))
+			}
+			if nSearch > 0 {
+				parts = append(parts, plural(nSearch, "search"))
+			}
+			title = "Explored " + strings.Join(parts, ", ")
 		default:
-			verb, iconName = "Ran", "bash"
-		}
-		if len(parts) > 0 {
-			title = verb + " " + strings.Join(parts, ", ")
-		} else {
-			title = verb
+			iconName = "bash"
+			var parts []string
+			if nShell > 0 {
+				parts = append(parts, plural(nShell, "command"))
+			}
+			if nSearch > 0 {
+				parts = append(parts, plural(nSearch, "search"))
+			}
+			if nRead > 0 {
+				parts = append(parts, "read "+plural(nRead, "file"))
+			}
+			if nEdit > 0 {
+				parts = append(parts, "edited "+plural(nEdit, "file"))
+			}
+			if nOther > 0 {
+				parts = append(parts, plural(nOther, "tool"))
+			}
+			if len(parts) > 0 {
+				title = "Ran " + strings.Join(parts, ", ")
+			} else {
+				title = "Completed steps"
+			}
 		}
 	}
 
