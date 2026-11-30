@@ -1053,11 +1053,11 @@ func commandIcon(label string) ui.IconName {
 		return ui.IconFolder
 	case "diff", "review":
 		return ui.IconDiff
-	case "export", "copy", "share":
+	case "export", "copy", "share", "links":
 		return ui.IconShare
 	case "context", "usage", "cost", "status", "stats", "limits":
 		return ui.IconGauge
-	case "help", "commands":
+	case "help", "commands", "hotkeys", "?":
 		return ui.IconHelp
 	case "rename", "title":
 		return ui.IconPen
@@ -1474,6 +1474,11 @@ func (a *app) layerRegion() tern.Nodes {
 	}
 	if r := a.planRequestLocked(); r != nil && a.menu == nil {
 		layer = append(layer, a.planOverlay(r))
+	}
+	if a.showHotkeys && a.menu == nil {
+		if ov := a.hotkeysOverlay(); ov != nil {
+			layer = append(layer, ov)
+		}
 	}
 	if a.showContext && a.menu == nil {
 		layer = append(layer, a.contextNode())

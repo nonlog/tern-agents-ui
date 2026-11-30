@@ -516,13 +516,14 @@ func (a *app) planOverlay(r *agent.PermissionRequest) tern.Element {
 	return ui.Overlay{Common: ui.Common{Key: "plan", Role: "omp.overlay.planReview"}, Anchor: ui.AnchorCenter, Size: ui.SizeLG, Modal: true,
 		Head: ui.T("Ready to code? Review the plan"), Children: ui.Nodes(
 			ui.Row{Common: ui.Common{Key: "tools", Role: "omp.plan.tools"}, Justify: ui.JustifyEnd, Gap: ui.GapSM, Children: ui.Nodes(
+				shortcutButton("save", "Save .md", "s", "", func() { a.locked(func() { a.savePlanLocked(r.Plan) }) }),
 				shortcutButton("keep", "Keep planning", "esc", "", func() { a.locked(func() { a.planCursor = 2; a.planChooseLocked(r) }) }),
 			)},
 			a.planDocNode(r.Plan),
 			ui.List{CommonWithoutMax: ui.CommonWithoutMax{Key: "options", Role: "omp.plan.options",
 				OnActivate: func(e *tern.Activate) { choose(e.Item) }, OnSelect: func(e *tern.Select) { choose(e.Item) }},
 				Selected: fmt.Sprintf("layer.plan.options.o%d", a.planCursor), Children: items},
-			hintsRow("hints", hint{"up down", "choose"}, hint{"enter", "confirm"}, hint{"esc", "keep planning"}),
+			hintsRow("hints", hint{"up down", "choose"}, hint{"enter", "confirm"}, hint{"s", "save .md"}, hint{"esc", "keep planning"}),
 		)}
 }
 
@@ -547,6 +548,8 @@ func (a *app) planKey(r *agent.PermissionRequest, k tern.Key) bool {
 		a.planCursor = min(a.planCursor+1, len(planChoices)-1)
 	case k.Is("enter"):
 		a.planChooseLocked(r)
+	case k.Is("s"):
+		a.savePlanLocked(r.Plan)
 	case k.Is("escape"):
 		a.planCursor = 2
 		a.planChooseLocked(r)

@@ -104,7 +104,8 @@ type app struct {
 	ctxAt       time.Time
 	ctxBusy     bool
 	showContext bool // the live context viewer is open
-	review        *reviewState
+	showHotkeys bool // the /hotkeys overlay is open
+	review      *reviewState
 
 	attachments     []attachment            // files going with the next message
 	sentAttachments map[string][]attachment // by the message's client id
@@ -251,7 +252,7 @@ func (a *app) resetLocked() {
 	a.planAt = map[string][]agent.PlanStep{}
 	a.toolSummary = map[string]string{}
 	a.suggestion, a.background = "", nil
-	a.ctxUsage, a.ctxAt, a.showContext, a.ctxBusy = nil, time.Time{}, false, false
+	a.ctxUsage, a.ctxAt, a.showContext, a.ctxBusy, a.showHotkeys = nil, time.Time{}, false, false, false
 	a.answers, a.planFeedback, a.rewind = map[string]*answerDraft{}, "", nil
 	a.turnSeen, a.countedResult = map[string]bool{}, nil
 	a.lastOutcome = activity{state: "idle"}

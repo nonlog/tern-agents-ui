@@ -49,7 +49,7 @@ func (a *app) commandsLocked() []localCommand {
 }
 
 // aliases run like the command they copy but stay out of suggestions.
-var aliases = map[string]bool{"clear": true, "exit": true}
+var aliases = map[string]bool{"clear": true, "exit": true, "?": true}
 
 func init() {
 	localCommands = []localCommand{
@@ -77,6 +77,11 @@ func init() {
 		{"review", "[uncommitted|branch <base>|commit <sha>|instructions]", "Review code changes", (*app).cmdReview, featReview},
 		{"goal", "[objective|pause|resume|clear]", "Show or set the goal Codex works toward", (*app).cmdGoal, featGoals},
 		{"diff", "", "Review git or turn changes in a split diff overlay", (*app).cmdDiff, featNone},
+		{"copy", "", "Pick and copy replies or code blocks to the clipboard", (*app).cmdCopy, featNone},
+		{"links", "", "Browse, copy, or open URLs and file paths in this conversation", (*app).cmdLinks, featNone},
+		{"history", "", "Fuzzy search past prompts (also Ctrl+R)", (*app).cmdHistory, featNone},
+		{"hotkeys", "", "Show keyboard shortcuts and commands overlay (also /?)", (*app).cmdHotkeys, featNone},
+		{"?", "", "Show keyboard shortcuts and commands overlay", (*app).cmdHotkeys, featNone},
 		{"agents", "", "List the subagents Claude can start", (*app).cmdAgents, featAgents},
 		{"permissions", "", "Show the permission rules in effect", (*app).cmdPermissions, featPermissionRules},
 		{"usage", "", "Show plan usage and rate limits", (*app).cmdUsage, featPlanUsage},

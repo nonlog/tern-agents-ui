@@ -65,6 +65,12 @@ func (a *app) key(k tern.Key) error {
 		a.reviewKey(k)
 		return nil
 	}
+	if a.showHotkeys {
+		if k.Is("escape") || k.Is("q") || k.Is("ctrl+c") {
+			a.showHotkeys = false
+		}
+		return nil
+	}
 	if a.showContext && k.Is("escape") {
 		a.showContext = false
 		return nil
@@ -169,6 +175,9 @@ func (a *app) key(k tern.Key) error {
 		return nil
 	case k.Is("ctrl+t"):
 		a.showPlan = !a.showPlan
+		return nil
+	case k.Is("ctrl+r"):
+		a.cmdHistory("")
 		return nil
 	case k.Is("ctrl+z"):
 		c.doUndo()

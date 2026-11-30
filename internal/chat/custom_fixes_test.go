@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -671,4 +672,67 @@ func TestOmpParityFeatures(t *testing.T) {
 	if len(headings) != 3 || headings[0] != "Overview" || headings[2] != "Step 2" {
 		t.Fatalf("unexpected plan headings: %v", headings)
 	}
+}
+
+func TestOmpParityWave2(t *testing.T) {
+	a := newApp(context.Background(), piBackend{}, agent.Config{Cwd: t.TempDir()}, nil)
+	a.mu.Lock()
+	a.entries["u1"] = &entry{item: agent.Item{ID: "u1", Kind: agent.ItemUserMessage, Text: "Check https://example.com/docs and C:\\Users\\www\\test.go"}}
+	a.entries["a1"] = &entry{item: agent.Item{ID: "a1", Kind: agent.ItemAssistantMessage, Text: "Here is a fix:\n\n```go\nfmt.Println(42)\n```\nSee https://go.dev/doc."}}
+	a.entries["t1"] = &entry{item: agent.Item{ID: "t1", Kind: agent.ItemToolCall, Tool: &agent.ToolCall{Name: "Read", Path: "internal/chat/review.go"}}}
+	a.order = []string{"u1", "t1", "a1"}
+	a.composer.remember("earlier prompt")
+
+	// 1. /copy extracts fenced code blocks and messages
+	copies := a.collectCopyEntriesLocked()
+	if len(copies) != 3 || copies[0].Scope != "code" || copies[0].Text != "fmt.Println(42)" {
+		t.Fatalf("unexpected copy entries: %+v", copies)
+	}
+
+	// 2. /links extracts URLs and file paths
+	links := a.collectLinkEntriesLocked()
+	if len(links) < 3 {
+		t.Fatalf("expected >= 3 links/files, got %+v", links)
+	}
+
+	// 3. /history (Ctrl+R) collects composer history + user messages
+	hist := a.collectPromptHistoryLocked()
+	if len(hist) != 2 || hist[0] != "earlier prompt" {
+		t.Fatalf("unexpected prompt history: %+v", hist)
+	}
+	a.cmdHistory("")
+	if a.menu == nil || len(a.menu.items) != 2 {
+		t.Fatalf("expected history picker with 2 items, got %+v", a.menu)
+	}
+	a.pickLocked(0)
+	if a.composer.String() != "earlier prompt" {
+		t.Fatalf("expected composer to be filled from history, got %q", a.composer.String())
+	}
+
+	// 4. /hotkeys native overlay
+	a.cmdHotkeys("")
+	if !a.showHotkeys {
+		t.Fatal("expected showHotkeys to be true")
+	}
+	if ov := a.hotkeysOverlay(); ov == nil {
+		t.Fatal("expected hotkeysOverlay element")
+	}
+
+	// 5. /diff review annotations & prompt formatting
+	a.review = &reviewState{
+		files: []diffFile{{Path: "foo.go", Added: 2, Removed: 1, Text: "+x"}},
+		notes: map[string]string{"foo.go": "add error check"},
+	}
+	prompt := a.review.formatReviewPrompt()
+	if !strings.Contains(prompt, "foo.go") || !strings.Contains(prompt, "add error check") {
+		t.Fatalf("unexpected review prompt: %q", prompt)
+	}
+
+	// 6. Plan save to .md
+	a.savePlanLocked("# Plan\n1. Ship it")
+	matches, err := filepath.Glob(filepath.Join(a.cwd, "plan-*.md"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected saved plan-*.md in %s, got %v (err=%v)", a.cwd, matches, err)
+	}
+	a.mu.Unlock()
 }
