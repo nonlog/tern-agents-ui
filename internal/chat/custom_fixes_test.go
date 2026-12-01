@@ -779,3 +779,20 @@ func TestFastPiSessionsAndRenameAndMobileIcon(t *testing.T) {
 		t.Fatalf("cache mismatch: %d vs %d", len(sessions), len(sessions2))
 	}
 }
+
+func TestMonocodeStylePolish(t *testing.T) {
+	if got := prettyModelName("www/gemini-4-hydrogen"); got != "Gemini 4 Hydrogen" {
+		t.Fatalf("prettyModelName = %q, want Gemini 4 Hydrogen", got)
+	}
+	if got := prettyModelName("gpt-5.4"); got != "GPT 5.4" {
+		t.Fatalf("prettyModelName(gpt-5.4) = %q, want GPT 5.4", got)
+	}
+	hdr := turnWorkHeader("www/gemini-4-hydrogen", 80*time.Second, 5, 4, false)
+	if got := fmt.Sprint(hdr); !strings.Contains(got, "Gemini 4 Hydrogen worked for 1m 20s") {
+		t.Fatalf("unexpected turnWorkHeader: %q", got)
+	}
+	pv := thoughtPreview("## **Inquiry** targets\nsecond line", 80)
+	if pv != "Inquiry targets" {
+		t.Fatalf("thoughtPreview = %q, want Inquiry targets", pv)
+	}
+}

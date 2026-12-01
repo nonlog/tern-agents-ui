@@ -143,7 +143,7 @@ func (a *app) key(k tern.Key) error {
 	case k.Name == "v" && (k.Ctrl || k.Meta || k.Alt):
 		a.pasteClipboard()
 	case k.Is("enter"):
-		if a.running() && a.sess != nil && a.sess.Capabilities().Steer {
+		if a.running() && !a.followUpQueue && a.sess != nil && a.sess.Capabilities().Steer {
 			a.submitLocked(agent.DeliverSteer)
 		} else {
 			a.submitLocked(agent.DeliverQueue)

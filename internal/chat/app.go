@@ -96,9 +96,11 @@ type app struct {
 	composer  composer
 	complete  completion
 	menu      *menu
-	expandAll    bool
-	showThinking bool // Ctrl+O: every tool call and thought unfolded
-	showPlan  bool // Ctrl+T: the full todo list instead of the pill
+	expandAll          bool
+	showThinking       bool   // Ctrl+O: every tool call and thought unfolded
+	showPlan           bool   // Ctrl+T: the full todo list instead of the pill
+	unfoldFinishedWork bool   // /config: keep finished work inline instead of folding under "worked for"
+	followUpQueue      bool   // /config: Enter queues follow-ups instead of steering active turn
 
 	ctxUsage    *contextUsage // the latest context breakdown
 	ctxAt       time.Time

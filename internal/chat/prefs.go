@@ -165,6 +165,10 @@ func (a *app) interfacePrefs() []ui.PrefsSection {
 			Control: ui.PrefSwitch{On: a.expandAll}, Changed: a.expandAll, DefaultLabel: "off"},
 		{ID: "plan", Label: "Full todo list", Hint: "Show the whole list above the composer instead of the pill (Ctrl+T)",
 			Control: ui.PrefSwitch{On: a.showPlan}, Changed: a.showPlan, DefaultLabel: "off"},
+		{ID: "fold-work", Label: "Fold finished work", Hint: "Fold a finished turn's tool steps under \"worked for\"; turn off to keep steps inline",
+			Control: ui.PrefSwitch{On: !a.unfoldFinishedWork}, Changed: a.unfoldFinishedWork, DefaultLabel: "on"},
+		{ID: "follow-up-queue", Label: "Queue follow-ups on Enter", Hint: "Wait for the active turn to finish instead of steering immediately",
+			Control: ui.PrefSwitch{On: a.followUpQueue}, Changed: a.followUpQueue, DefaultLabel: "off"},
 	}
 	if a.backend.Has(featPromptSuggestions) {
 		rows = append(rows, ui.PrefsRow{ID: "suggest", Label: "Prompt suggestions", Hint: a.backend.Name() + " predicts your next message as ghost text; Tab accepts it",
@@ -242,6 +246,10 @@ func (a *app) prefsChangeLocked(row string, value any) {
 		a.expandAll = on
 	case "plan":
 		a.showPlan = on
+	case "fold-work":
+		a.unfoldFinishedWork = !on
+	case "follow-up-queue":
+		a.followUpQueue = on
 	case "suggest":
 		a.suggestPaused = !on
 		if !on {

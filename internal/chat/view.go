@@ -183,8 +183,8 @@ func (a *app) buildTurnNodes(turnKey, userID string, turnIDs []string, isLastTur
 	flushSteps()
 
 	var out []tern.Element
-	if nTools > 0 && (len(finalIDs) > 0 || len(workNodes) > 1 || (isLastTurn && a.running())) {
-		turnRunning := isLastTurn && (a.running() || workRunning)
+	turnRunning := isLastTurn && (a.running() || workRunning)
+	if nTools > 0 && (!a.unfoldFinishedWork || (isLastTurn && a.running())) && (len(finalIDs) > 0 || len(workNodes) > 1 || (isLastTurn && a.running())) {
 		dur := a.turnWorkDuration(userID, workIDs)
 		keyPrefix := "work-"
 		collapsed := !a.expandAll
@@ -196,7 +196,7 @@ func (a *app) buildTurnNodes(turnKey, userID string, turnIDs []string, isLastTur
 		}
 		out = append(out, ui.Section{
 			Common:      ui.Common{Key: keyPrefix + turnKey, Role: role},
-			Head:        ui.Spans(turnWorkHeader(dur, nTools, nThoughts, turnRunning)...),
+			Head:        ui.Spans(turnWorkHeader(a.model, dur, nTools, nThoughts, turnRunning)...),
 			Collapsible: true,
 			Collapsed:   collapsed,
 			Children:    workNodes,
@@ -270,14 +270,65 @@ func fmtWorkDuration(d time.Duration) string {
 	return fmt.Sprintf("%dm %ds", m, s)
 }
 
-func turnWorkHeader(dur time.Duration, nTools, nThoughts int, running bool) []ui.Span {
+func prettyModelName(model string) string {
+	if strings.TrimSpace(model) == "" {
+		return ""
+	}
+	s := strings.TrimSpace(shortModel(model))
+	if s == "" || strings.EqualFold(s, "default model") {
+		return ""
+	}
+	words := strings.FieldsFunc(s, func(r rune) bool { return r == '-' || r == '_' })
+	for i, w := range words {
+		lower := strings.ToLower(w)
+		switch lower {
+		case "gpt", "o1", "o3", "o4", "glm", "ai":
+			words[i] = strings.ToUpper(w)
+		default:
+			if len(w) > 0 && w[0] >= 'a' && w[0] <= 'z' {
+				words[i] = strings.ToUpper(w[:1]) + w[1:]
+			}
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+func thoughtPreview(text string, maxRunes int) string {
+	for _, raw := range strings.Split(text, "\n") {
+		s := strings.TrimSpace(raw)
+		s = strings.TrimLeft(s, "#>*-` ")
+		s = strings.ReplaceAll(s, "**", "")
+		s = strings.Join(strings.Fields(s), " ")
+		if s == "" {
+			continue
+		}
+		rs := []rune(s)
+		if len(rs) > maxRunes {
+			return string(rs[:maxRunes]) + "…"
+		}
+		return s
+	}
+	return ""
+}
+
+func turnWorkHeader(model string, dur time.Duration, nTools, nThoughts int, running bool) []ui.Span {
+	label := prettyModelName(model)
 	if running {
-		return []ui.Span{{T: "Working…", S: "muted", Fx: ui.FxShimmer}}
+		txt := "Working…"
+		if label != "" {
+			txt = label + " is working…"
+		}
+		return []ui.Span{{T: txt, S: "muted", Fx: ui.FxShimmer}}
 	}
 	var parts []string
-	if dur > 0 {
+	switch {
+	case label != "" && dur > 0:
+		parts = append(parts, label+" worked for "+fmtWorkDuration(dur))
+	case label != "":
+		parts = append(parts, label+" worked")
+	case dur > 0:
 		parts = append(parts, "Worked for "+fmtWorkDuration(dur))
-	} else {
+	default:
 		parts = append(parts, "Worked")
 	}
 	if nTools > 0 {
@@ -487,12 +538,21 @@ func (a *app) entryNode(id string, e *entry) tern.Element {
 		if a.summaries[it.ID] {
 			done, live = "Summary", "Summarizing…"
 		}
-		role, head := "omp.thinking", ui.Spans(ui.Span{T: done, S: "muted"})
+		role := "omp.thinking"
+		headLabel := done
 		if it.Status == agent.ItemRunning {
-			role, head = "omp.thinking.live", ui.Spans(ui.Span{T: live, S: "muted", Fx: ui.FxShimmer})
+			role = "omp.thinking.live"
+			headLabel = live
 		} else if span := a.thinking[it.ID]; !span.start.IsZero() && span.end.After(span.start) && !a.summaries[it.ID] {
-			head = ui.Spans(ui.Span{T: "Thought for " + fmtDuration(span.end.Sub(span.start).Round(time.Second)), S: "muted"})
+			headLabel = "Thought for " + fmtDuration(span.end.Sub(span.start).Round(time.Second))
 		}
+		headSpans := []ui.Span{{T: headLabel, S: "muted"}}
+		if it.Status == agent.ItemRunning {
+			headSpans[0].Fx = ui.FxShimmer
+		} else if pv := thoughtPreview(it.Text, 84); pv != "" {
+			headSpans = append(headSpans, ui.Span{T: "  " + pv, S: "dim"})
+		}
+		head := ui.Spans(headSpans...)
 		return ui.Section{Common: ui.Common{Key: key, Role: role},
 			Head: head, Collapsible: true, Collapsed: !a.showThinking && !a.expandAll,
 			Children: ui.Nodes(ui.Md{Text: it.Text})}
