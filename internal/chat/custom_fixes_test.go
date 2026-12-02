@@ -796,3 +796,33 @@ func TestMonocodeStylePolish(t *testing.T) {
 		t.Fatalf("thoughtPreview = %q, want Inquiry targets", pv)
 	}
 }
+
+func TestHugeSessionTurnWindowingAndCaching(t *testing.T) {
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.mu.Lock()
+	for i := 1; i <= 45; i++ {
+		uid := fmt.Sprintf("u-%d", i)
+		aid := fmt.Sprintf("a-%d", i)
+		a.upsertLocked(agent.Item{ID: uid, Kind: agent.ItemUserMessage, Text: fmt.Sprintf("prompt %d", i), Status: agent.ItemDone})
+		a.upsertLocked(agent.Item{ID: aid, Kind: agent.ItemAssistantMessage, Text: fmt.Sprintf("reply %d", i), Status: agent.ItemDone})
+	}
+	nodes := a.mainRegion()
+	// 1 earlier-turns banner + 30 user cards + 30 assistant cols = 61 top-level nodes (instead of 90)
+	if len(nodes) != 61 {
+		t.Fatalf("expected 61 windowed nodes (1 banner + 30*2), got %d", len(nodes))
+	}
+	banner, ok := nodes[0].(ui.Row)
+	if !ok || banner.Role != "agent.earlier-turns" {
+		t.Fatalf("expected first node to be agent.earlier-turns banner, got %#v", nodes[0])
+	}
+	if len(a.turnNodes) != 29 {
+		t.Fatalf("expected 29 historical turns cached in turnNodes, got %d", len(a.turnNodes))
+	}
+	// Show all restores all 45 turns (90 nodes)
+	a.visibleTurns = 0
+	allNodes := a.mainRegion()
+	a.mu.Unlock()
+	if len(allNodes) != 90 {
+		t.Fatalf("expected 90 nodes when visibleTurns=0, got %d", len(allNodes))
+	}
+}

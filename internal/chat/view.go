@@ -27,13 +27,111 @@ func (a *app) view() tern.View {
 // grouped into one assistant turn, closed by its error and usage footer.
 // Multi-step turns fold all intermediate commentary, thoughts, and tool groups
 // into a Codex-style outer "Worked for …" section above the final reply.
+const defaultVisibleTurns = 30
+
+func (a *app) turnCacheSig(userID string, turnIDs []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s|%s|%v|%v|%v|", userID, a.model, a.expandAll, a.showThinking, a.unfoldFinishedWork)
+	for _, id := range turnIDs {
+		if e := a.entries[id]; e != nil {
+			fmt.Fprintf(&b, "%s:%d:%s,", id, e.ver, e.item.Status)
+		}
+	}
+	if userID != "" {
+		tid := a.turnOf(userID)
+		if f, ok := a.turnFails[tid]; ok {
+			fmt.Fprintf(&b, "|fail:%s:%s:%v", f.code, f.message, f.aborted)
+		}
+		if u, ok := a.turnUsage[tid]; ok {
+			fmt.Fprintf(&b, "|use:%d:%d:%d:%s", u.duration, u.input, u.output, u.stopped)
+		}
+	}
+	return b.String()
+}
+
+func (a *app) earlierTurnsBanner(hiddenTurns int) tern.Element {
+	step := defaultVisibleTurns
+	if step > hiddenTurns {
+		step = hiddenTurns
+	}
+	loadMoreLabel := fmt.Sprintf("↑ Load %d earlier (%s hidden)", step, plural(hiddenTurns, "older turn"))
+	return ui.Row{
+		Common: ui.Common{Key: "earlier-turns", Role: "agent.earlier-turns"},
+		Gap:    ui.GapXS,
+		Align:  ui.AlignCenter,
+		Children: ui.Nodes(
+			button("earlier-more", loadMoreLabel, "", func() {
+				a.locked(func() {
+					if a.visibleTurns > 0 {
+						a.visibleTurns += defaultVisibleTurns
+					}
+				})
+			}),
+			button("earlier-all", "Show all", "", func() {
+				a.locked(func() { a.visibleTurns = 0 })
+			}),
+		),
+	}
+}
+
 func (a *app) mainRegion() tern.Nodes {
 	var nodes tern.Nodes
+	startIdx := 0
+	if a.rewind == nil && a.visibleTurns > 0 {
+		var turnStarts []int
+		for i, id := range a.order {
+			e := a.entries[id]
+			if e != nil && e.local == nil && e.item.Kind == agent.ItemUserMessage && !a.queued[id] {
+				turnStarts = append(turnStarts, i)
+			}
+		}
+		if len(turnStarts) > a.visibleTurns {
+			hidden := len(turnStarts) - a.visibleTurns
+			startIdx = turnStarts[hidden]
+			nodes = append(nodes, a.earlierTurnsBanner(hidden))
+		}
+	}
+
 	var turnIDs []string     // non-local entry ids in the current assistant turn
 	var mark ui.Mark         // while rewinding: pick from the chosen message, drop after it
 	var later []tern.Element // command cards run during a turn, drawn after it
 	turnKey, userID := "", ""
 	flush := func(isLastTurn bool) {
+		if !isLastTurn && mark == "" && (len(turnIDs) > 0 || userID != "") && a.turnNodes != nil {
+			ck := turnKey
+			if ck == "" && userID != "" {
+				ck = "turn" + entryKey(userID)
+			}
+			if ck != "" {
+				sig := a.turnCacheSig(userID, turnIDs)
+				if c, ok := a.turnNodes[ck]; ok && c.sig == sig {
+					nodes = append(nodes, c.node)
+					nodes = append(nodes, later...)
+					turnIDs, turnKey, later = nil, "", nil
+					return
+				}
+				var turn []tern.Element
+				if len(turnIDs) > 0 {
+					turn = a.buildTurnNodes(ck, userID, turnIDs, false)
+				}
+				if userID != "" {
+					if f, ok := a.turnFails[a.turnOf(userID)]; ok {
+						turn = append(turn, a.failureNode(f, userID))
+					}
+					if u, ok := a.turnUsage[a.turnOf(userID)]; ok && len(turn) > 0 {
+						turn = append(turn, usageFooter(u))
+					}
+				}
+				if len(turn) > 0 {
+					col := ui.Col{Common: ui.Common{Key: ck, Role: "omp.assistant"}, Children: turn}
+					a.turnNodes[ck] = cachedNode{sig: sig, node: col}
+					nodes = append(nodes, col)
+				}
+				nodes = append(nodes, later...)
+				turnIDs, turnKey, later = nil, "", nil
+				return
+			}
+		}
 		var turn []tern.Element
 		if len(turnIDs) > 0 {
 			turn = a.buildTurnNodes(turnKey, userID, turnIDs, isLastTurn)
@@ -55,7 +153,8 @@ func (a *app) mainRegion() tern.Nodes {
 		nodes = append(nodes, later...)
 		turnIDs, turnKey, later = nil, "", nil
 	}
-	for i, id := range a.order {
+	for i := startIdx; i < len(a.order); i++ {
+		id := a.order[i]
 		if i == a.resumedAt {
 			flush(false)
 			nodes = append(nodes, ui.Rule{Common: ui.Common{Key: "resumed", Role: "agent.resumed"}, Label: ui.T("Resumed")})

@@ -45,6 +45,8 @@ type app struct {
 	account         accountInfo                  // Codex: the signed-in account
 	readGroups      map[string]cachedNode        // built "Read N files" rows by their first read
 	shellGroups     map[string]cachedNode        // built "Ran N commands" rows by their first shell call
+	turnNodes       map[string]cachedNode        // built settled assistant turn cols by turnKey
+	visibleTurns    int                          // max recent user turns rendered in mainRegion (0 = all)
 	demo            bool                         // a -demo screen: nothing starts Claude
 	sent            bool                         // a message was sent, so the conversation is stored
 	turnSeen        map[string]bool              // turns that started or ended, so a late send can't mark them queued
@@ -260,6 +262,8 @@ func (a *app) resetLocked() {
 	a.lastOutcome = activity{state: "idle"}
 	a.readGroups = map[string]cachedNode{}
 	a.shellGroups = map[string]cachedNode{}
+	a.turnNodes = map[string]cachedNode{}
+	a.visibleTurns = defaultVisibleTurns
 	a.queuedTurns = map[string]*agent.Turn{}
 	a.openScripts = map[string]bool{}
 	a.summaries, a.toolStart, a.stdin, a.hookRunning, a.resumedAt = map[string]bool{}, map[string]time.Time{}, map[string]string{}, "", -1

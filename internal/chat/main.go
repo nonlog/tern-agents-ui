@@ -440,6 +440,9 @@ const stylesheet = `
 [data-role='agent.starters'] { max-width: 640px; margin: 18px auto 14px; justify-content: center; }
 [data-role='agent.starters'] [data-role='omp.btn'] { padding: 6px 14px; font: 13px/1.3 var(--sans); }
 [data-role='agent.where'] { margin-top: 6px; text-align: center; }
+[data-role='agent.earlier-turns'] { justify-content: center; margin: 6px auto 12px; }
+[data-role='agent.earlier-turns'] [data-role='omp.btn'] { padding: 5px 12px; border-radius: 999px; font: 500 12px/1.3 var(--sans); cursor: pointer; background: var(--l1); }
+[data-role='agent.earlier-turns'] [data-role='omp.btn']:hover { background: var(--l2); }
 
 .sf-card[data-role='agent.request'],
 .sf-card[data-role='agent.local'] {
