@@ -1,7 +1,7 @@
 schema = 1
-id = "claude"
-name = "Claude and Codex"
-version = "0.3.0"
-description = "Open a native Claude Code (tclaude) or Codex (tcodex) chat beside the focused pane."
-icon = "app-claude"
+id = "tagents"
+name = "Tagents Chat Launchers"
+version = "0.4.0"
+description = "Command Palette launchers (New / Split / Continue) for Tagents native TSP chats: tpi, tclaude, tcodex, and tdroid."
+icon = "terminal"
 window = "window.luau"
