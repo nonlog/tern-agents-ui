@@ -755,9 +755,12 @@ func TestStepGroupNaturalEnglishLabels(t *testing.T) {
 }
 
 func TestFastPiSessionsAndRenameAndMobileIcon(t *testing.T) {
-	// 1. Mobile icon separation: tpi reports copilot (mapped to pi.svg in chat.css) so omp stays omp.svg
-	if got := ternAppName("tpi"); got != "copilot" {
-		t.Fatalf("ternAppName(tpi) = %q, want copilot", got)
+	// 1. App names match each agent cleanly so folded composer reads "Message pi" / "Message droid"
+	if got := ternAppName("tpi"); got != "pi" {
+		t.Fatalf("ternAppName(tpi) = %q, want pi", got)
+	}
+	if got := ternAppName("tdroid"); got != "droid" {
+		t.Fatalf("ternAppName(tdroid) = %q, want droid", got)
 	}
 	// 2. Pi backend supports /resume Rename
 	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)

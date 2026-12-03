@@ -161,7 +161,9 @@ func ternAppName(cmd string) string {
 	case "tcodex":
 		return "codex"
 	case "tpi":
-		return "copilot"
+		return "pi"
+	case "tdroid":
+		return "droid"
 	default:
 		return cmd
 	}

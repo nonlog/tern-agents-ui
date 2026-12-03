@@ -643,16 +643,21 @@ const stylesheet = `
 .sf-dock.sf-folded [data-role='agent.composer.effort'] {
 	display: none !important;
 }
-/* Mobile / narrow viewport: wrap extras onto row 2 without reordering so model stays readable and no duplicate crumb floats above */
+/* Mobile / narrow viewport: keep model + effort + send on row 1 and folder on row 2 with no phantom 3rd row */
 @media (max-width: 640px) {
+	.sf-col[data-role^='omp.editor'] {
+		padding-bottom: 8px !important;
+	}
 	.sf-row[data-role='omp.composer.bar'] {
 		flex-wrap: wrap !important;
-		row-gap: 6px !important;
+		row-gap: 4px !important;
 		column-gap: 6px !important;
+		margin-bottom: 0 !important;
 	}
 	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.model'] {
+		order: 1 !important;
 		flex: 0 1 auto !important;
-		max-width: calc(100% - 96px) !important;
+		max-width: calc(100% - 136px) !important;
 	}
 	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.model'] > .sf-text {
 		overflow: hidden;
@@ -660,17 +665,22 @@ const stylesheet = `
 		white-space: nowrap;
 	}
 	.sf-row[data-role='omp.composer.bar'] > [data-role='agent.composer.effort'] {
+		order: 2 !important;
 		flex: none !important;
-	}
-	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.extras'] {
-		flex: 1 0 100% !important;
-		width: 100% !important;
-		overflow-x: auto !important;
-		scrollbar-width: none;
 	}
 	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.send'],
 	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.stop'] {
+		order: 3 !important;
 		margin-left: auto !important;
+	}
+	.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.extras'] {
+		order: 4 !important;
+		flex: 1 0 100% !important;
+		width: 100% !important;
+		height: 24px !important;
+		min-height: 24px !important;
+		overflow-x: auto !important;
+		scrollbar-width: none;
 	}
 	.sf-col[data-role^='omp.editor'] > [data-role='omp.composer.crumb'] {
 		display: none !important;
