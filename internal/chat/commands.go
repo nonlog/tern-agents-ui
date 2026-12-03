@@ -668,7 +668,7 @@ func (a *app) cmdModel(arg string) {
 			}
 		}
 		c := choice{Label: shortModel(firstNonEmpty(m.DisplayName, m.ID)), Detail: detail, Icon: modelBrandIcon(firstNonEmpty(m.ID, m.DisplayName)),
-			Current: m.ID == a.model || (m.ResolvedID != "" && m.ResolvedID == a.model), Run: func() { a.setModelLocked(id) }}
+			Scope: "models", Current: m.ID == a.model || (m.ResolvedID != "" && m.ResolvedID == a.model), Run: func() { a.setModelLocked(id) }}
 		if strings.Contains(strings.ToLower(m.ID+" "+m.DisplayName), "muse") { c.Tag = "muse" }
 		if len(m.Efforts) > 0 {
 			c.Badges = append(c.Badges, "effort")
@@ -684,7 +684,7 @@ func (a *app) cmdModel(arg string) {
 	}
 	if _, isClaude := a.backend.(claudeBackend); len(items) == 0 && isClaude {
 		for _, id := range []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1"} {
-			items = append(items, choice{Label: id, Icon: modelBrandIcon(id), Current: id == a.model, Run: func() { a.setModelLocked(id) }})
+			items = append(items, choice{Label: id, Icon: modelBrandIcon(id), Scope: "models", Current: id == a.model, Run: func() { a.setModelLocked(id) }})
 			itemModels = append(itemModels, agent.Model{ID: id})
 		}
 	}
@@ -693,10 +693,37 @@ func (a *app) cmdModel(arg string) {
 		a.toastLocked("info", "The model list is still loading; try again in a moment, or /model <id>")
 		return
 	}
-	m := &menu{title: "Model", subtitle: "for this conversation", noun: "models", icon: "cpu", items: items}
+	modelCount := len(items)
+	modes := a.modeListLocked()
+	for _, pm := range modes {
+		mode := pm
+		items = append(items, choice{
+			Label:   a.modeLabel(mode),
+			Detail:  a.modeHelpText(mode),
+			Icon:    "shield",
+			Scope:   "mode",
+			Current: mode == a.mode,
+			Run:     func() { a.setModeLocked(mode) },
+		})
+	}
+	m := &menu{
+		title:    "Model & Permission",
+		subtitle: "for this conversation · mode: " + a.modeLabel(a.mode),
+		noun:     "models",
+		icon:     "cpu",
+		items:    items,
+		scope:    "models",
+		scopes: []ui.Scope{
+			{ID: "models", Label: ui.T("Models"), Icon: "cpu", Count: ptr(modelCount)},
+			{ID: "mode", Label: ui.T("Permission"), Icon: "shield", Count: ptr(len(modes))},
+		},
+	}
 	if len(a.backend.Efforts()) > 0 {
 		m.stripLabel = "Thinking"
 		m.stripItems = func(selectedItem int) ([]ui.StripChip, string) {
+			if m.scope == "mode" {
+				return nil, ""
+			}
 			levels := a.backend.Efforts()
 			if selectedItem >= 0 && selectedItem < len(itemModels) && len(itemModels[selectedItem].Efforts) > 0 {
 				levels = itemModels[selectedItem].Efforts

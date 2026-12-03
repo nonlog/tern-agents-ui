@@ -826,3 +826,43 @@ func TestHugeSessionTurnWindowingAndCaching(t *testing.T) {
 		t.Fatalf("expected 90 nodes when visibleTurns=0, got %d", len(allNodes))
 	}
 }
+
+func TestContextMeterIdleAndModelPickerPermissionScope(t *testing.T) {
+	a := newApp(context.Background(), Pi(), agent.Config{Cwd: "."}, nil)
+	a.mu.Lock()
+	a.model = "www/gemini-4-hydrogen"
+	a.models = []agent.Model{
+		{ID: "www/gemini-4-hydrogen", DisplayName: "gemini-4-hydrogen", ContextWindow: 500000, Efforts: []agent.Effort{agent.EffortLow, agent.EffortHigh}},
+	}
+	// Context meter must show at 0% on startup using model's ContextWindow
+	mEl := a.contextMeter()
+	meter, ok := mEl.(ui.Meter)
+	if !ok {
+		a.mu.Unlock()
+		t.Fatalf("expected contextMeter to render ui.Meter even at 0 tokens, got %#v", mEl)
+	}
+	if meter.Role != "omp.composer.context" || meter.Total.Text != "500k" {
+		a.mu.Unlock()
+		t.Fatalf("unexpected meter role=%q total=%q", meter.Role, meter.Total.Text)
+	}
+	// Permission mode must not appear in composer extras bar
+	extras := a.extras().(ui.Status)
+	for _, ch := range extras.Children {
+		if seg, ok := ch.(ui.Seg); ok && seg.Key == "mode" {
+			a.mu.Unlock()
+			t.Fatalf("expected mode segment removed from composer extras")
+		}
+	}
+	// Model picker must include both models and mode (Permission) scopes
+	a.cmdModel("")
+	if a.menu == nil || len(a.menu.scopes) != 2 || a.menu.scopes[0].ID != "models" || a.menu.scopes[1].ID != "mode" {
+		a.mu.Unlock()
+		t.Fatalf("expected model picker to have [models, mode] scopes, got %#v", a.menu)
+	}
+	a.menu.scope = "mode"
+	if len(a.menu.visible()) == 0 {
+		a.mu.Unlock()
+		t.Fatalf("expected permission modes under mode scope")
+	}
+	a.mu.Unlock()
+}

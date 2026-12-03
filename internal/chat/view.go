@@ -1340,15 +1340,22 @@ func (a *app) composerNode() tern.Element {
 // contextMeter is the bar along the composer's top edge: how much of the
 // context window the conversation fills, and the window's size.
 func (a *app) contextMeter() tern.Element {
-	if a.contextTokens <= 0 || a.contextWindow <= 0 {
+	maxTok := a.contextWindow
+	if m, ok := a.findModelLocked(a.model); ok && m.ContextWindow > 0 {
+		if maxTok <= 0 || maxTok != m.ContextWindow {
+			maxTok = m.ContextWindow
+		}
+	}
+	if maxTok <= 0 {
 		return nil
 	}
-	used := min(float64(a.contextTokens)/float64(a.contextWindow), 1)
+	tokens := max(a.contextTokens, int64(0))
+	used := min(float64(tokens)/float64(maxTok), 1)
 	return ui.Meter{Common: ui.Common{Key: "context", Role: "omp.composer.context",
-		Title:   fmt.Sprintf("%s of %s tokens of context · click for details", compact(a.contextTokens), compact(a.contextWindow)),
+		Title:   fmt.Sprintf("%s of %s tokens of context · click for details", compact(tokens), compact(maxTok)),
 		OnClick: func(*tern.Action) { a.locked(a.toggleContextLocked) }},
 		Value: &used, Thresholds: &ui.Thresholds{Warn: ms(0.75), Bad: ms(0.9)},
-		Label: ui.T(fmt.Sprintf("%.0f%%", used*100)), Total: ui.T(compact(a.contextWindow))}
+		Label: ui.T(fmt.Sprintf("%.0f%%", used*100)), Total: ui.T(compact(maxTok))}
 }
 
 // composerBar holds the model and effort, then session facts, then Send or
@@ -1434,12 +1441,6 @@ func (a *app) extras() tern.Element {
 		seg(ui.Seg{Common: ui.Common{Key: "mcp", Tone: ui.ToneWarning, Title: strings.Join(broken, ", ") + " · click for MCP servers",
 			OnClick: func(*tern.Action) { a.locked(func() { a.cmdMCP("") }) }}, Icon: "plug", Text: plural(len(broken), "MCP issue"), Priority: 4})
 	}
-	modeTone := ui.Tone("")
-	if a.mode != agent.PermissionDefault && a.mode != "" {
-		modeTone = ui.ToneWarning
-	}
-	seg(ui.Seg{Common: ui.Common{Key: "mode", Tone: modeTone, Title: "Permission mode · click to choose",
-		OnClick: func(*tern.Action) { a.locked(func() { a.cmdMode("") }) }}, Icon: "shield", Text: a.modeLabel(a.mode), Priority: 7})
 	if a.cwd != "" {
 		seg(ui.Seg{Common: ui.Common{Key: "cwd", Title: a.cwd + " · click to switch folder",
 			OnClick: func(*tern.Action) { a.locked(a.cmdPickFolder) }}, Icon: "folder", Text: tildePath(a.cwd), Priority: 6})
