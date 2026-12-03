@@ -841,9 +841,9 @@ func TestContextMeterIdleAndModelPickerPermissionScope(t *testing.T) {
 		a.mu.Unlock()
 		t.Fatalf("expected contextMeter to render ui.Meter even at 0 tokens, got %#v", mEl)
 	}
-	if meter.Role != "omp.composer.context" || meter.Total.Text != "500k" {
+	if meter.Role != "omp.composer.context" || !strings.Contains(meter.Title, "500k") {
 		a.mu.Unlock()
-		t.Fatalf("unexpected meter role=%q total=%q", meter.Role, meter.Total.Text)
+		t.Fatalf("unexpected meter role=%q title=%q", meter.Role, meter.Title)
 	}
 	// Permission mode must not appear in composer extras bar
 	extras := a.extras().(ui.Status)
